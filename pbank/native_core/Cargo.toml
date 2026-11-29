@@ -1,0 +1,23 @@
+[package]
+name = "pbank_native_core"
+version = "1.0.0"
+edition = "2024"
+description = "PBank Native FFI Binary Security, RASP & On-Device KYC Document Forensics Core (Android NDK / iOS XCFramework)"
+license = "PROPRIETARY"
+
+[lib]
+name = "pbank_native_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+hmac = "0.12"
+sha2 = "0.10"
+subtle = "2.6"
+zeroize = { version = "1.8", features = ["derive"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

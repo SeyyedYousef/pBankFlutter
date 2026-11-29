@@ -1,0 +1,39 @@
+groups:
+  - name: pbank-core-banking-slo
+    interval: 15s
+    rules:
+      - alert: PBankTigerBeetleLedgerLatencyHigh
+        expr: histogram_quantile(0.99, sum(rate(pbank_ledger_transfer_duration_seconds_bucket[5m])) by (le)) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          domain: core-ledger
+        annotations:
+          summary: "TigerBeetle p99 double-entry transfer latency exceeded 50ms"
+
+      - alert: PBankUniversalUndoSlaBreach
+        expr: sum(rate(pbank_transfer_undo_failed_total[5m])) / clamp_min(sum(rate(pbank_transfer_undo_attempts_total[5m])), 1) > 0.001
+        for: 1m
+        labels:
+          severity: critical
+          domain: transfer-undo
+        annotations:
+          summary: "Universal 10-Second Undo failure rate exceeded 0.1% SLO"
+
+      - alert: PBankTransactionalOutboxLag
+        expr: pbank_outbox_unpublished_events > 250
+        for: 1m
+        labels:
+          severity: warning
+          domain: nats-outbox
+        annotations:
+          summary: "NATS JetStream Outbox backlog exceeded 250 events"
+
+      - alert: PBankFintracaStrSpike
+        expr: increase(pbank_fintraca_str_alerts_total[15m]) > 20
+        for: 1m
+        labels:
+          severity: warning
+          domain: dab-aml-compliance
+        annotations:
+          summary: "Elevated DAB FinTRACA AML/CFT risk alerts detected in last 15 minutes"

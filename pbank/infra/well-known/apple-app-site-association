@@ -1,0 +1,22 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TEAMIDPBANK.af.pbank.app"],
+        "components": [
+          {
+            "/": "/send",
+            "comment": "PBank P2P Payment & QR Deep Links"
+          },
+          {
+            "/": "/receive/*",
+            "comment": "PBank Pioneer Alias Payment Request Links"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": ["TEAMIDPBANK.af.pbank.app"]
+  }
+}

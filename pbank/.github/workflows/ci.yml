@@ -1,0 +1,60 @@
+name: PBank Production CI (Rust + Flutter FSD + Dari Guard)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-native-core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pbank/native_core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all-targets
+
+  rust-core-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pbank/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --all-targets
+
+  flutter-mobile-fsd:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pbank/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.35.0"
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: flutter test test/architecture_fitness_test.dart
+
+  monorepo-architecture-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node pbank/scripts/verify_monorepo.mjs

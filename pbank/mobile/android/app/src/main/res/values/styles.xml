@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ Native SplashScreen API — Platinum Daylight (#F4F5F3) Default -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">#F4F5F3</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#171C19</item>
+        <item name="android:windowSplashScreenAnimationDuration">350</item>
+        <item name="android:statusBarColor">#F4F5F3</item>
+        <item name="android:navigationBarColor">#F4F5F3</item>
+    </style>
+
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">?android:colorBackground</item>
+    </style>
+</resources>

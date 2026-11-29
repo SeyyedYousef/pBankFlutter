@@ -1,0 +1,6 @@
+{
+  "name": "PBank — پیشگام بانک",
+  "description": "نئوبانک دیجیتال بومی افغانستان با شعار «برای پیشگامان — For Pioneers»؛ کارت سفید، انتقال فوری پول و پرداخت بل برق بدون کارمزد.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

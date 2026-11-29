@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>پی‌بانک</string>
+    <key>CFBundleIdentifier</key>
+    <string>af.pbank.app</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>FLTEnableImpeller</key>
+    <true/>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+    <key>NSFaceIDUsageDescription</key>
+    <string>پی‌بانک از Face ID برای امضای سخت‌افزاری تراکنش‌ها و محافظت از حساب شما استفاده می‌کند.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>دسترسی به کمره برای ثبت تصویر تذکره الکترونیکی، سلفی زنده احراز هویت و اسکن کد QR ضروری است.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <false/>
+        <key>NSPinnedDomains</key>
+        <dict>
+            <key>api.pbank.af</key>
+            <dict>
+                <key>NSIncludesSubdomains</key>
+                <true/>
+                <key>NSPinnedLeafIdentities</key>
+                <array>
+                    <dict>
+                        <key>SPKI-SHA256-BASE64</key>
+                        <string>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</string>
+                    </dict>
+                </array>
+            </dict>
+        </dict>
+    </dict>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>pbank</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

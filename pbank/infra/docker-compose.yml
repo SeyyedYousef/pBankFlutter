@@ -1,0 +1,97 @@
+services:
+  tigerbeetle:
+    image: ghcr.io/tigerbeetle/tigerbeetle:0.16.34
+    container_name: pbank-tigerbeetle
+    command: ["start", "--addresses=0.0.0.0:3000", "/data/0_0.tigerbeetle"]
+    security_opt:
+      - seccomp:unconfined
+    ports:
+      - "3000:3000"
+    volumes:
+      - tigerbeetle_data:/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: pbank-postgres17
+    environment:
+      POSTGRES_DB: pbank_core
+      POSTGRES_USER: pbank_admin
+      POSTGRES_PASSWORD: ${PBANK_DB_PASSWORD:?PBANK_DB_PASSWORD is required}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pbank_admin -d pbank_core"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    container_name: pbank-valkey8
+    command: ["valkey-server", "--appendonly", "yes", "--requirepass", "${PBANK_VALKEY_PASSWORD:?PBANK_VALKEY_PASSWORD is required}"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - valkey_data:/data
+    restart: unless-stopped
+
+  nats:
+    image: nats:2.11-alpine
+    container_name: pbank-nats-jetstream
+    command: ["-js", "-m", "8222", "--store_dir", "/data"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats_data:/data
+    restart: unless-stopped
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: pbank-kyc-vault
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${PBANK_MINIO_USER:?PBANK_MINIO_USER is required}
+      MINIO_ROOT_PASSWORD: ${PBANK_MINIO_PASSWORD:?PBANK_MINIO_PASSWORD is required}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+
+  pbank-api:
+    build:
+      context: ../backend
+      dockerfile: ../infra/Dockerfile.backend
+    container_name: pbank-core-api
+    environment:
+      PBANK_BIND_ADDR: "0.0.0.0:8080"
+      TIGERBEETLE_ADDRESSES: "tigerbeetle:3000"
+      DATABASE_URL: "postgres://pbank_admin:${PBANK_DB_PASSWORD}@postgres:5432/pbank_core"
+      VALKEY_URL: "redis://:${PBANK_VALKEY_PASSWORD}@valkey:6379"
+      NATS_URL: "nats://nats:4222"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tigerbeetle:
+        condition: service_started
+      valkey:
+        condition: service_started
+      nats:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  tigerbeetle_data:
+  postgres_data:
+  valkey_data:
+  nats_data:
+  minio_data:

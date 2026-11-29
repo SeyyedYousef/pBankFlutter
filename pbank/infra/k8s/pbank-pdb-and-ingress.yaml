@@ -1,0 +1,56 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pbank-core-api-pdb
+  namespace: pbank-prod
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: pbank-core-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pbank-core-api
+  namespace: pbank-prod
+  labels:
+    app: pbank-core-api
+spec:
+  type: ClusterIP
+  ports:
+    - name: http2
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+  selector:
+    matchLabels:
+      app: pbank-core-api
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pbank-core-ingress
+  namespace: pbank-prod
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/backend-protocol: "GRPC"
+    nginx.ingress.kubernetes.io/proxy-body-size: "2m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - api.pbank.af
+        - pay.pbank.af
+      secretName: pbank-tls13-cert
+  rules:
+    - host: api.pbank.af
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: pbank-core-api
+                port:
+                  number: 8080

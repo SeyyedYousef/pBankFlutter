@@ -1,0 +1,355 @@
+syntax = "proto3";
+
+package pbank.v1;
+
+option go_package = "af.pbank/core/gen/pbank/v1;pbankv1";
+option java_multiple_files = true;
+option java_package = "af.pbank.proto.v1";
+
+import "google/protobuf/timestamp.proto";
+
+// =============================================================================
+// PBANK CORE BANKING & MOBILE SYSTEM — PROTOBUF V3 / CONNECT-RPC CONTRACTS
+// Standard: Nov 28, 2026 | Jurisdiction: Da Afghanistan Bank (DAB) | Currency: AFN
+// =============================================================================
+
+enum DabKycTier {
+  DAB_KYC_TIER_UNSPECIFIED = 0;
+  DAB_KYC_TIER_1_BASIC = 1;      // 50,000 AFN/day, 250,000 AFN/month, 25,000 AFN/tx
+  DAB_KYC_TIER_2_VERIFIED = 2;   // 250,000 AFN/day, 2,500,000 AFN/month, 150,000 AFN/tx
+  DAB_KYC_TIER_3_PLATINUM = 3;   // 1,000,000 AFN/day, 10,000,000 AFN/month, 500,000 AFN/tx
+}
+
+enum ShariaContractType {
+  SHARIA_CONTRACT_TYPE_UNSPECIFIED = 0;
+  SHARIA_CONTRACT_TYPE_QARD = 1;     // Qard Hasan custody (0% Riba)
+  SHARIA_CONTRACT_TYPE_WAKALAH = 2;  // Agency fee-based settlement
+  SHARIA_CONTRACT_TYPE_HIBAH = 3;    // Voluntary promotional cashback gift
+}
+
+enum AfghanCarrier {
+  AFGHAN_CARRIER_UNSPECIFIED = 0;
+  AFGHAN_CARRIER_ROSHAN = 1;    // 079, 072
+  AFGHAN_CARRIER_ETISALAT = 2;  // 078, 073
+  AFGHAN_CARRIER_ATOMA = 3;     // 077, 076 (formerly MTN Afghanistan)
+  AFGHAN_CARRIER_AWCC = 4;      // 070, 071
+  AFGHAN_CARRIER_SALAAM = 5;    // 074
+}
+
+enum KycDocumentType {
+  KYC_DOCUMENT_TYPE_UNSPECIFIED = 0;
+  KYC_DOCUMENT_TYPE_E_TAZKIRA = 1;
+  KYC_DOCUMENT_TYPE_PASSPORT = 2;
+}
+
+enum KycStage {
+  KYC_STAGE_UNSPECIFIED = 0;
+  KYC_STAGE_PERSONAL_DETAILS = 1;
+  KYC_STAGE_DOCUMENT_TYPE = 2;
+  KYC_STAGE_DOC_FRONT = 3;
+  KYC_STAGE_DOC_BACK = 4;        // Automatically skipped for Passport
+  KYC_STAGE_LIVE_SELFIE = 5;
+  KYC_STAGE_ADDRESS_PROVINCE = 6;
+  KYC_STAGE_CONSENT_SIGNATURE = 7;
+  KYC_STAGE_COMPLIANCE_REVIEW = 8;
+}
+
+// 1. AuthService — Hardware Attestation (Play Integrity / App Attest) & Afghan MSISDN SMS OTP
+service AuthService {
+  rpc IssueAttestationNonce(IssueAttestationNonceRequest) returns (IssueAttestationNonceResponse);
+  rpc RequestSmsOtp(RequestSmsOtpRequest) returns (RequestSmsOtpResponse);
+  rpc VerifyOtpAndBindDevice(VerifyOtpAndBindDeviceRequest) returns (VerifyOtpAndBindDeviceResponse);
+}
+
+message IssueAttestationNonceRequest {
+  string device_fingerprint_sha256 = 1;
+  string platform = 2; // ANDROID | IOS
+}
+
+message IssueAttestationNonceResponse {
+  string nonce = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message RequestSmsOtpRequest {
+  string phone_raw = 1;
+  string attestation_nonce = 2;
+  string platform_attestation_token = 3;
+}
+
+message RequestSmsOtpResponse {
+  string normalized_msisdn = 1;
+  AfghanCarrier detected_carrier = 2;
+  string carrier_name_dari = 3;
+  uint32 ttl_seconds = 4;
+  uint32 resend_cooldown_seconds = 5;
+}
+
+message VerifyOtpAndBindDeviceRequest {
+  string normalized_msisdn = 1;
+  string otp_code = 2;
+  string ec_p256_public_key_pem = 3;
+  string hardware_backing = 4; // STRONGBOX | TEE | SECURE_ENCLAVE
+}
+
+message VerifyOtpAndBindDeviceResponse {
+  string user_id_uuidv7 = 1;
+  string session_token = 2;
+  DabKycTier kyc_tier = 3;
+}
+
+// 2. WalletService — TigerBeetle Double-Entry Balance & Statement Ledger
+service WalletService {
+  rpc GetWalletOverview(GetWalletOverviewRequest) returns (GetWalletOverviewResponse);
+}
+
+message GetWalletOverviewRequest {
+  string user_id_uuidv7 = 1;
+}
+
+message GetWalletOverviewResponse {
+  string user_id_uuidv7 = 1;
+  string pbank_alias = 2;
+  string afghan_iban = 3;
+  uint64 available_balance_afn = 4;
+  uint64 pending_debits_afn = 5;
+  DabKycTier kyc_tier = 6;
+  uint64 daily_remaining_afn = 7;
+  uint64 monthly_remaining_afn = 8;
+}
+
+// 3. TransferService — Atomic P2P Transfers & TigerBeetle 2PC 10-Second Universal Undo
+service TransferService {
+  rpc InitiateP2PTransfer(InitiateP2PTransferRequest) returns (InitiateP2PTransferResponse);
+  rpc UndoTransfer(UndoTransferRequest) returns (UndoTransferResponse);
+  rpc MarkTransferSeen(MarkTransferSeenRequest) returns (MarkTransferSeenResponse);
+}
+
+message InitiateP2PTransferRequest {
+  string idempotency_key_uuidv7 = 1;
+  string sender_user_id = 2;
+  string recipient_alias_or_phone = 3;
+  uint64 amount_afn = 4;
+  string memo = 5;
+  string hardware_ecdsa_signature_b64 = 6;
+  int64 request_timestamp_unix = 7;
+}
+
+message InitiateP2PTransferResponse {
+  string transfer_id_uuidv7 = 1;
+  uint64 amount_afn = 2;
+  uint64 fee_afn = 3;
+  ShariaContractType sharia_contract = 4;
+  string status = 5; // PENDING_UNDO_WINDOW
+  google.protobuf.Timestamp undo_expires_at = 6;
+  uint32 undo_remaining_seconds = 7;
+  uint32 aml_risk_score = 8;
+}
+
+message UndoTransferRequest {
+  string transfer_id_uuidv7 = 1;
+  string hardware_ecdsa_signature_b64 = 2;
+}
+
+message UndoTransferResponse {
+  string transfer_id_uuidv7 = 1;
+  string status = 2; // VOIDED_BY_USER_UNDO
+  uint64 restored_balance_afn = 3;
+  string message_dari = 4;
+}
+
+message MarkTransferSeenRequest {
+  string transfer_id_uuidv7 = 1;
+  string recipient_user_id = 2;
+}
+
+message MarkTransferSeenResponse {
+  bool seen = 1;
+  google.protobuf.Timestamp seen_at = 2;
+}
+
+// 4. UtilitiesService — All 5 Afghan Telecoms (10% ATRA Tax) & DABS Breshna Electricity
+service UtilitiesService {
+  rpc QuoteMobileTopUp(QuoteMobileTopUpRequest) returns (QuoteMobileTopUpResponse);
+  rpc ExecuteMobileTopUp(ExecuteMobileTopUpRequest) returns (ExecuteMobileTopUpResponse);
+  rpc QuoteBreshnaBill(QuoteBreshnaBillRequest) returns (QuoteBreshnaBillResponse);
+  rpc ExecuteBreshnaBill(ExecuteBreshnaBillRequest) returns (ExecuteBreshnaBillResponse);
+}
+
+message QuoteMobileTopUpRequest {
+  string phone_raw = 1;
+  uint64 face_value_afn = 2;
+  bool is_platinum = 3;
+}
+
+message QuoteMobileTopUpResponse {
+  string normalized_msisdn = 1;
+  AfghanCarrier carrier = 2;
+  string carrier_name_dari = 3;
+  uint64 face_value_afn = 4;
+  uint64 atra_tax_10pct_afn = 5;
+  uint64 net_airtime_afn = 6;
+  uint64 cashback_afn = 7;
+}
+
+message ExecuteMobileTopUpRequest {
+  string idempotency_key_uuidv7 = 1;
+  string phone_raw = 2;
+  uint64 face_value_afn = 3;
+  string hardware_ecdsa_signature_b64 = 4;
+}
+
+message ExecuteMobileTopUpResponse {
+  string transaction_id_uuidv7 = 1;
+  QuoteMobileTopUpResponse quote = 2;
+  google.protobuf.Timestamp settled_at = 3;
+}
+
+message QuoteBreshnaBillRequest {
+  string meter_number = 1;
+  uint64 bill_amount_afn = 2;
+  bool is_premium_or_platinum = 3;
+}
+
+message QuoteBreshnaBillResponse {
+  string meter_number = 1;
+  uint64 bill_amount_afn = 2;
+  uint64 service_fee_afn = 3; // 0 AFN for Platinum/Premium, 15 AFN standard
+  uint64 total_payable_afn = 4;
+}
+
+message ExecuteBreshnaBillRequest {
+  string idempotency_key_uuidv7 = 1;
+  string meter_number = 2;
+  uint64 bill_amount_afn = 3;
+  string hardware_ecdsa_signature_b64 = 4;
+}
+
+message ExecuteBreshnaBillResponse {
+  string transaction_id_uuidv7 = 1;
+  string dabs_official_reference = 2;
+  QuoteBreshnaBillResponse quote = 3;
+  google.protobuf.Timestamp settled_at = 4;
+}
+
+// 5. KycService — 8-Stage Forensic e-Tazkira & Passport Verification
+service KycService {
+  rpc StartKycSession(StartKycSessionRequest) returns (StartKycSessionResponse);
+  rpc AttachForensicEvidence(AttachForensicEvidenceRequest) returns (AttachForensicEvidenceResponse);
+}
+
+message StartKycSessionRequest {
+  KycDocumentType document_type = 1;
+}
+
+message StartKycSessionResponse {
+  string submission_id_uuidv7 = 1;
+  KycStage current_stage = 2;
+}
+
+message AttachForensicEvidenceRequest {
+  string submission_id_uuidv7 = 1;
+  KycStage stage = 2;
+  string sha256_hex = 3;
+  uint32 mean_luma = 4;
+  uint32 laplacian_variance_x10 = 5;
+  uint32 glare_permille = 6;
+}
+
+message AttachForensicEvidenceResponse {
+  string pre_signed_kms_object_key = 1;
+  KycStage next_stage = 2;
+}
+
+// 6. WhiteCardService — AfPay 9704 BIN White Card Engine
+service WhiteCardService {
+  rpc LinkWhiteCard(LinkWhiteCardRequest) returns (LinkWhiteCardResponse);
+  rpc SetCardFreezeState(SetCardFreezeStateRequest) returns (SetCardFreezeStateResponse);
+}
+
+message LinkWhiteCardRequest {
+  string pan_16_digits = 1;
+  string pin_4_digits = 2;
+}
+
+message LinkWhiteCardResponse {
+  string card_id_uuidv7 = 1;
+  string masked_pan = 2;
+  string factory_color = 3;
+  string status = 4;
+}
+
+message SetCardFreezeStateRequest {
+  string card_id_uuidv7 = 1;
+  bool freeze = 2;
+}
+
+message SetCardFreezeStateResponse {
+  string card_id_uuidv7 = 1;
+  string status = 2;
+}
+
+// 7. RewardsService — π-Cycle 3.14%, 3-1-4 Pulse Rings, 164 AFN Cap & 1-Tap Claim Vault
+service RewardsService {
+  rpc InstantClaimVault(InstantClaimVaultRequest) returns (InstantClaimVaultResponse);
+}
+
+message InstantClaimVaultRequest {
+  string idempotency_key_uuidv7 = 1;
+  string user_id_uuidv7 = 2;
+}
+
+message InstantClaimVaultResponse {
+  string transfer_id_uuidv7 = 1;
+  uint64 credited_afn = 2;
+  uint64 season1_claimed_total_afn = 3;
+  uint64 remaining_season_cap_afn = 4;
+  ShariaContractType sharia_contract = 5; // HIBAH
+}
+
+// 8. PremiumService — 9 Native Capabilities & 2026 Decoy Pricing (590 AFN 6-Month Hero Anchor)
+service PremiumService {
+  rpc ListPremiumPlans(ListPremiumPlansRequest) returns (ListPremiumPlansResponse);
+  rpc ActivatePremiumPlan(ActivatePremiumPlanRequest) returns (ActivatePremiumPlanResponse);
+}
+
+message ListPremiumPlansRequest {}
+
+message PremiumPlanDto {
+  string plan_code = 1;
+  uint64 price_afn = 2;
+  uint32 duration_days = 3;
+  bool is_recommended_anchor = 4;
+}
+
+message ListPremiumPlansResponse {
+  repeated PremiumPlanDto plans = 1;
+}
+
+message ActivatePremiumPlanRequest {
+  string idempotency_key_uuidv7 = 1;
+  string plan_code = 2;
+  string requested_custom_alias = 3;
+}
+
+message ActivatePremiumPlanResponse {
+  string subscription_id_uuidv7 = 1;
+  uint64 charged_afn = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+// 9. RealtimeService — Server-Sent & Bi-Directional Live Balance, Presence & Seen Receipts
+service RealtimeService {
+  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream RealtimeEventEnvelope);
+}
+
+message SubscribeEventsRequest {
+  string user_id_uuidv7 = 1;
+}
+
+message RealtimeEventEnvelope {
+  string event_id_uuidv7 = 1;
+  string topic = 2;
+  string payload_json = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}

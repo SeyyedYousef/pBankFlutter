@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Deny all cleartext HTTP traffic globally and distrust user-installed CA certificates (mitigates MitM proxies) -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Primary + Backup SPKI SHA-256 Certificate Pinning for PBank Production API -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">api.pbank.af</domain>
+        <pin-set expiration="2028-01-01">
+            <pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>
+            <pin digest="SHA-256">YLh1dUR9y6Kja30RrAn7JKnbQG/uEtLMkBgFF2Fuihg=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

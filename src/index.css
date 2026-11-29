@@ -1,0 +1,193 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-display: 'Vazirmatn', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'Vazirmatn', 'JetBrains Mono', monospace;
+
+    /* PBank DESIGN.md §3.1 — Platinum Daylight + Dual-Register Pistachio */
+    --p-bg-canvas: #F4F5F3;
+    --p-bg-surface: #FFFFFF;
+    --p-bg-subtle: #ECEEEB;
+    --p-border: #DCE0DA;
+    --p-ink-primary: #111512;
+    --p-ink-secondary: #505A53;
+    --p-ink-tertiary: #66716A;
+    --p-pistachio-fill: #A3E063;
+    --p-pistachio-hover: #91D44F;
+    --p-pistachio-on-fill: #0E2412;
+    --p-pistachio-ink: #215928;
+    --p-pistachio-soft: #EAF6DF;
+    --p-danger: #B91C1C;
+    --p-danger-soft: #FEECEC;
+    --p-warning: #925400;
+    --p-warning-soft: #FEF4E4;
+
+    /* Motion Tokens (DESIGN.md §7.1) */
+    --ease-pbank-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-pbank-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  }
+
+  html.dark {
+    /* PBank DESIGN.md §3.2 — Obsidian Platinum + Luminous Pistachio */
+    --p-bg-canvas: #0B0D0C;
+    --p-bg-surface: #141816;
+    --p-bg-subtle: #1C221F;
+    --p-border: #272F2A;
+    --p-ink-primary: #F3F5F2;
+    --p-ink-secondary: #9EA9A1;
+    --p-ink-tertiary: #7A867E;
+    --p-pistachio-fill: #A8E66B;
+    --p-pistachio-hover: #B9EE82;
+    --p-pistachio-on-fill: #0B1F0E;
+    --p-pistachio-ink: #A8E66B;
+    --p-pistachio-soft: rgba(168, 230, 107, 0.12);
+    --p-danger: #F87171;
+    --p-danger-soft: rgba(248, 113, 113, 0.14);
+    --p-warning: #FBBF24;
+    --p-warning-soft: rgba(251, 191, 36, 0.14);
+  }
+
+  html.amoled {
+    --p-bg-canvas: #000000;
+    --p-bg-surface: #0C0F0D;
+    --p-bg-subtle: #141916;
+    --p-border: #202823;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--p-bg-canvas);
+    color: var(--p-ink-primary);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+/* True OLED Pure Black (AMOLED) overrides with brushed Platinum edge */
+html.amoled .dark\:bg-\[\#0B0D0C\],
+html.amoled .dark\:bg-\[\#0D0D10\],
+html.amoled .dark\:bg-\[\#0B0B0F\],
+html.amoled .dark\:bg-\[\#121218\] {
+  background-color: #000000 !important;
+}
+
+html.amoled .dark\:bg-\[\#141816\],
+html.amoled .dark\:bg-\[\#17171F\],
+html.amoled .dark\:bg-\[\#181820\],
+html.amoled .dark\:bg-\[\#15151C\] {
+  background-color: #0C0F0D !important;
+  border-color: rgba(168, 230, 107, 0.14) !important;
+}
+
+html.amoled .dark\:bg-\[\#1C221F\],
+html.amoled .dark\:bg-\[\#22222C\] {
+  background-color: #141916 !important;
+}
+
+html.reduce-blur * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.bold-amounts .font-mono-tabular {
+  font-weight: 800 !important;
+  letter-spacing: 0.015em;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quiet Luxury Brushed Metallic Platinum Card (DESIGN.md §3.3) */
+.pbank-platinum-card,
+.pbank-metal-card {
+  background: linear-gradient(145deg, #252B27 0%, #151917 52%, #0E110F 100%);
+  border: 1px solid rgba(235, 242, 236, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 18px 36px -18px rgba(11, 13, 12, 0.45);
+}
+
+/* Single-Elevation Architectural Surface */
+.pbank-surface-card {
+  background-color: var(--p-bg-surface);
+  border: 1px solid var(--p-border);
+}
+
+/* Signature Pistachio Primary CTA (10.47:1 Light / 11.67:1 Dark AAA Contrast) */
+.pbank-btn-primary {
+  background-color: var(--p-pistachio-fill);
+  color: var(--p-pistachio-on-fill);
+  transition: transform 150ms var(--ease-pbank-out), background-color 150ms var(--ease-pbank-out);
+}
+.pbank-btn-primary:hover:not(:disabled) {
+  background-color: var(--p-pistachio-hover);
+}
+.pbank-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Secondary Architectural Platinum Button */
+.pbank-btn-secondary {
+  background-color: var(--p-bg-surface);
+  color: var(--p-ink-primary);
+  border: 1px solid var(--p-border);
+  transition: transform 150ms var(--ease-pbank-out), background-color 150ms var(--ease-pbank-out);
+}
+.pbank-btn-secondary:hover:not(:disabled) {
+  background-color: var(--p-bg-subtle);
+}
+.pbank-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(80, 90, 83, 0.22);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(33, 89, 40, 0.45);
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe-bottom {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

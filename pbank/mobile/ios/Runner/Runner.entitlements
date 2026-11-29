@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Verified Apple Universal Links for PBank P2P QR & Payment Requests -->
+    <key>com.apple.developer.associated-domains</key>
+    <array>
+        <string>applinks:pay.pbank.af</string>
+    </array>
+    <!-- Isolated Hardware Keychain Access Group -->
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)af.pbank.app.keychain</string>
+    </array>
+    <!-- Apple App Attest Production Environment -->
+    <key>com.apple.developer.devicecheck.appattest-environment</key>
+    <string>production</string>
+</dict>
+</plist>
