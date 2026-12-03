@@ -53,8 +53,12 @@ pub enum ShariaContractType {
     Qard,
     /// Agency fee-based payment settlement (Wakalah bil-Ujrah)
     Wakalah,
+    /// Islamic profit-sharing term box under Partner Islamic Bank pool (Mudarabah)
+    Mudarabah,
     /// Voluntary promotional cashback gift from PBank Rewards Pool (Hibah)
     Hibah,
+    /// Hand-to-hand spot currency conversion with transparent spread (Sarf)
+    SarfSpot,
 }
 
 /// Strictly positive AFN money value object stored in minor units (Puls).

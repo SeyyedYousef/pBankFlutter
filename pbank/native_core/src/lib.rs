@@ -167,15 +167,44 @@ pub unsafe extern "C" fn pbank_derive_sqlcipher_key(
     let salt = unsafe { slice::from_raw_parts(salt_ptr, salt_len) };
     let out = unsafe { slice::from_raw_parts_mut(out_key_32, 32) };
 
-    // Extract PRK = HMAC(salt, secret), Expand = HMAC(PRK, "pbank-sqlcipher-v1\x01")
-    let Ok(prk) = crypto::sign_hmac_sha256(salt, secret) else {
+    match crypto::derive_hkdf_sqlcipher_key(secret, salt) {
+        Ok(mut derived) => {
+            out.copy_from_slice(&derived);
+            zeroize::Zeroize::zeroize(&mut derived);
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// Validates a 16-digit AfPay `9704` White Card PAN via Luhn-16 across C-ABI.
+///
+/// # Safety
+/// - `pan_cstr` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pbank_validate_afpay_pan(pan_cstr: *const c_char) -> u8 {
+    if pan_cstr.is_null() {
+        return 0;
+    }
+    let Ok(pan) = unsafe { CStr::from_ptr(pan_cstr) }.to_str() else {
         return 0;
     };
-    let Ok(derived) = crypto::sign_hmac_sha256(&prk, b"pbank-sqlcipher-v1\x01") else {
+    u8::from(crypto::validate_afpay_pan(pan).is_ok())
+}
+
+/// Validates an Afghanistan IBAN (`AF` + 26 alphanumeric, ISO 7064 Mod-97-10) across C-ABI.
+///
+/// # Safety
+/// - `iban_cstr` must be a valid NUL-terminated UTF-8 C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pbank_validate_afghan_iban(iban_cstr: *const c_char) -> u8 {
+    if iban_cstr.is_null() {
+        return 0;
+    }
+    let Ok(iban) = unsafe { CStr::from_ptr(iban_cstr) }.to_str() else {
         return 0;
     };
-    out.copy_from_slice(&derived);
-    1
+    u8::from(crypto::validate_afghan_iban(iban).is_ok())
 }
 
 /// Validates a 4-digit AfPay White Card PIN against PBank strong-PIN policy.

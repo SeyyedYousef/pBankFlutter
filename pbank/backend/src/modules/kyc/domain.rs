@@ -11,6 +11,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KycDocType {
     ETazkira,
+    PaperTazkira,
     Passport,
 }
 
@@ -86,7 +87,7 @@ impl KycSubmission {
             KycStage::PersonalDetails => KycStage::DocumentTypeSelection,
             KycStage::DocumentTypeSelection => KycStage::DocFrontCapture,
             KycStage::DocFrontCapture => match self.doc_type {
-                KycDocType::ETazkira => KycStage::DocBackCapture,
+                KycDocType::ETazkira | KycDocType::PaperTazkira => KycStage::DocBackCapture,
                 KycDocType::Passport => KycStage::LiveSelfieCapture,
             },
             KycStage::DocBackCapture => KycStage::LiveSelfieCapture,
@@ -150,7 +151,7 @@ impl KycSubmission {
 
     pub fn submit_for_review(&mut self) -> Result<(), KycDomainError> {
         let back_ok = match self.doc_type {
-            KycDocType::ETazkira => self.back_evidence.is_some(),
+            KycDocType::ETazkira | KycDocType::PaperTazkira => self.back_evidence.is_some(),
             KycDocType::Passport => true,
         };
         if self.front_evidence.is_none() || !back_ok || self.selfie_evidence.is_none() {

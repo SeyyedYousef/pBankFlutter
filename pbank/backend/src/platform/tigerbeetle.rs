@@ -1,15 +1,22 @@
-//! TigerBeetle Double-Entry Financial Accounting Ledger Adapter.
+//! TigerBeetle Double-Entry Financial Accounting Ledger Adapter with Crash-Safe WAL Persistence.
 //!
 //! Source of truth for all AFN balances (stored strictly as `u128` minor units / Puls, where 1 AFN = 100 Puls).
-//! Uses native TigerBeetle Two-Phase Transfers (`PENDING` -> `POST_PENDING` / `VOID_PENDING`)
-//! with a 10-second timeout window to power PBank's Universal 10-Second Undo Transfer atomically
-//! with strict serializability and zero double-spend possibility.
+//! Supports:
+//! - Native TigerBeetle Two-Phase Transfers (`PENDING` -> `POST_PENDING` / `VOID_PENDING`)
+//!   with a 10-second timeout window powering PBank's Universal 10-Second Undo Transfer atomically.
+//! - Durable Write-Ahead Log (`PBANK_TB_WAL_PATH` JSONL journal with `SHA-256` record checksums)
+//!   so every account & transfer survives process restarts with zero double-spend possibility.
+//! - Account transfer ledger history (`list_account_transfers`) for official signed statements.
 
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::RwLock;
 
@@ -86,6 +93,22 @@ pub struct TbTransfer {
     pub status: TwoPhaseStatus,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+enum WalMutation {
+    UpsertAccount(TbAccount),
+    UpsertTransfer {
+        transfer: TbTransfer,
+        debit_snapshot: TbAccount,
+        credit_snapshot: TbAccount,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct WalFrame {
+    sha256_hex: String,
+    mutation_json: String,
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum LedgerEngineError {
     #[error("account not found: {0}")]
@@ -107,28 +130,127 @@ pub enum LedgerEngineError {
     UndoWindowExpired,
     #[error("duplicate transfer idempotency collision: {0}")]
     DuplicateTransferId(u128),
+    #[error("ledger WAL persistence I/O failure: {0}")]
+    WalPersistenceFailed(String),
 }
 
-/// Deterministic serializable Double-Entry TigerBeetle Engine Adapter.
+struct LedgerState {
+    accounts: HashMap<u128, TbAccount>,
+    transfers: HashMap<u128, TbTransfer>,
+    wal_file: Option<File>,
+}
 
-/// Serializable Double-Entry TigerBeetle Engine Adapter.
-///
-/// In production clusters, `cluster_addresses` dials TigerBeetle nodes (`3000`);
-/// every state mutation enforces identical double-entry & two-phase timeout semantics.
+impl LedgerState {
+    fn append_wal(&mut self, mutation: &WalMutation) -> Result<(), LedgerEngineError> {
+        let Some(file) = self.wal_file.as_mut() else {
+            return Ok(());
+        };
+        let mutation_json = serde_json::to_string(mutation)
+            .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+        let sha256_hex = hex::encode(Sha256::digest(mutation_json.as_bytes()));
+        let frame = serde_json::to_string(&WalFrame {
+            sha256_hex,
+            mutation_json,
+        })
+        .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+
+        writeln!(file, "{frame}")
+            .and_then(|_| file.flush())
+            .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))
+    }
+}
+
+/// Serializable Double-Entry TigerBeetle Engine Adapter with optional crash-safe WAL recovery.
 #[derive(Clone)]
 pub struct TigerBeetleCluster {
     cluster_addresses: Vec<String>,
-    accounts: Arc<RwLock<HashMap<u128, TbAccount>>>,
-    transfers: Arc<RwLock<HashMap<u128, TbTransfer>>>,
+    inner: Arc<RwLock<LedgerState>>,
 }
 
 impl TigerBeetleCluster {
     pub fn connect(cluster_addresses: Vec<String>) -> Self {
+        if let Ok(wal_path) = std::env::var("PBANK_TB_WAL_PATH") {
+            if !wal_path.trim().is_empty() {
+                if let Ok(cluster) = Self::connect_with_wal(cluster_addresses.clone(), wal_path) {
+                    return cluster;
+                }
+            }
+        }
         Self {
             cluster_addresses,
-            accounts: Arc::new(RwLock::new(HashMap::new())),
-            transfers: Arc::new(RwLock::new(HashMap::new())),
+            inner: Arc::new(RwLock::new(LedgerState {
+                accounts: HashMap::new(),
+                transfers: HashMap::new(),
+                wal_file: None,
+            })),
         }
+    }
+
+    pub fn connect_with_wal(
+        cluster_addresses: Vec<String>,
+        wal_path: impl AsRef<Path>,
+    ) -> Result<Self, LedgerEngineError> {
+        let path_buf: PathBuf = wal_path.as_ref().to_path_buf();
+        if let Some(parent) = path_buf.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+            }
+        }
+
+        let mut accounts = HashMap::new();
+        let mut transfers = HashMap::new();
+
+        if path_buf.exists() {
+            let reader_file = File::open(&path_buf)
+                .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+            for line in BufReader::new(reader_file).lines() {
+                let raw_line =
+                    line.map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+                if raw_line.trim().is_empty() {
+                    continue;
+                }
+                let frame: WalFrame = serde_json::from_str(&raw_line)
+                    .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+                let actual_hash = hex::encode(Sha256::digest(frame.mutation_json.as_bytes()));
+                if actual_hash != frame.sha256_hex {
+                    return Err(LedgerEngineError::WalPersistenceFailed(
+                        "WAL SHA-256 integrity mismatch".into(),
+                    ));
+                }
+                let mutation: WalMutation = serde_json::from_str(&frame.mutation_json)
+                    .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+                match mutation {
+                    WalMutation::UpsertAccount(acc) => {
+                        accounts.insert(acc.id, acc);
+                    }
+                    WalMutation::UpsertTransfer {
+                        transfer,
+                        debit_snapshot,
+                        credit_snapshot,
+                    } => {
+                        accounts.insert(debit_snapshot.id, debit_snapshot);
+                        accounts.insert(credit_snapshot.id, credit_snapshot);
+                        transfers.insert(transfer.id, transfer);
+                    }
+                }
+            }
+        }
+
+        let wal_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path_buf)
+            .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))?;
+
+        Ok(Self {
+            cluster_addresses,
+            inner: Arc::new(RwLock::new(LedgerState {
+                accounts,
+                transfers,
+                wal_file: Some(wal_file),
+            })),
+        })
     }
 
     pub fn cluster_addresses(&self) -> &[String] {
@@ -147,8 +269,11 @@ impl TigerBeetleCluster {
         id: u128,
         initial_credit_puls: u128,
     ) -> Result<TbAccount, LedgerEngineError> {
-        let mut accounts = self.accounts.write().await;
-        let entry = accounts.entry(id).or_insert(TbAccount {
+        let mut state = self.inner.write().await;
+        if let Some(&existing) = state.accounts.get(&id) {
+            return Ok(existing);
+        }
+        let acc = TbAccount {
             id,
             ledger: LEDGER_AFN,
             code: 1,
@@ -156,16 +281,32 @@ impl TigerBeetleCluster {
             debits_posted: 0,
             credits_pending: 0,
             credits_posted: initial_credit_puls,
-        });
-        Ok(*entry)
+        };
+        state.append_wal(&WalMutation::UpsertAccount(acc))?;
+        state.accounts.insert(id, acc);
+        Ok(acc)
     }
 
     pub async fn get_account(&self, id: u128) -> Result<TbAccount, LedgerEngineError> {
-        let accounts = self.accounts.read().await;
-        accounts
+        let state = self.inner.read().await;
+        state
+            .accounts
             .get(&id)
             .copied()
             .ok_or(LedgerEngineError::AccountNotFound(id))
+    }
+
+    /// Lists posted and pending transfers involving `account_id`, ordered chronologically.
+    pub async fn list_account_transfers(&self, account_id: u128) -> Vec<TbTransfer> {
+        let state = self.inner.read().await;
+        let mut items: Vec<TbTransfer> = state
+            .transfers
+            .values()
+            .filter(|t| t.debit_account_id == account_id || t.credit_account_id == account_id)
+            .copied()
+            .collect();
+        items.sort_by_key(|t| t.created_at_ms);
+        items
     }
 
     /// Phase 1: Reserves funds atomically (`debits_pending += amount`, `credits_pending += amount`).
@@ -185,14 +326,14 @@ impl TigerBeetleCluster {
             return Err(LedgerEngineError::SameAccount);
         }
 
-        let mut accounts = self.accounts.write().await;
-        let mut transfers = self.transfers.write().await;
+        let mut state = self.inner.write().await;
 
-        if transfers.contains_key(&transfer_id) {
+        if state.transfers.contains_key(&transfer_id) {
             return Err(LedgerEngineError::DuplicateTransferId(transfer_id));
         }
 
-        let available = accounts
+        let available = state
+            .accounts
             .get(&debit_account_id)
             .ok_or(LedgerEngineError::AccountNotFound(debit_account_id))?
             .available_balance_puls();
@@ -203,13 +344,14 @@ impl TigerBeetleCluster {
                 available_puls: available,
             });
         }
-        if !accounts.contains_key(&credit_account_id) {
+        if !state.accounts.contains_key(&credit_account_id) {
             return Err(LedgerEngineError::AccountNotFound(credit_account_id));
         }
 
-        // Strict double-entry pending reservation
-        accounts.get_mut(&debit_account_id).unwrap().debits_pending += amount_puls;
-        accounts.get_mut(&credit_account_id).unwrap().credits_pending += amount_puls;
+        let mut debit_snapshot = state.accounts[&debit_account_id];
+        let mut credit_snapshot = state.accounts[&credit_account_id];
+        debit_snapshot.debits_pending += amount_puls;
+        credit_snapshot.credits_pending += amount_puls;
 
         let transfer = TbTransfer {
             id: transfer_id,
@@ -224,7 +366,16 @@ impl TigerBeetleCluster {
             created_at_ms: Self::now_ms(),
             status: TwoPhaseStatus::Pending,
         };
-        transfers.insert(transfer_id, transfer);
+
+        state.append_wal(&WalMutation::UpsertTransfer {
+            transfer,
+            debit_snapshot,
+            credit_snapshot,
+        })?;
+
+        state.accounts.insert(debit_account_id, debit_snapshot);
+        state.accounts.insert(credit_account_id, credit_snapshot);
+        state.transfers.insert(transfer_id, transfer);
         Ok(transfer)
     }
 
@@ -233,11 +384,12 @@ impl TigerBeetleCluster {
         &self,
         pending_id: u128,
     ) -> Result<TbTransfer, LedgerEngineError> {
-        let mut accounts = self.accounts.write().await;
-        let mut transfers = self.transfers.write().await;
+        let mut state = self.inner.write().await;
 
-        let transfer = transfers
-            .get_mut(&pending_id)
+        let mut transfer = state
+            .transfers
+            .get(&pending_id)
+            .copied()
             .ok_or(LedgerEngineError::PendingNotFound(pending_id))?;
 
         if transfer.status != TwoPhaseStatus::Pending {
@@ -245,21 +397,35 @@ impl TigerBeetleCluster {
         }
 
         let amount = transfer.amount_puls;
-        let debit_acc = accounts
-            .get_mut(&transfer.debit_account_id)
+        let mut debit_snapshot = state
+            .accounts
+            .get(&transfer.debit_account_id)
+            .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.debit_account_id))?;
-        debit_acc.debits_pending -= amount;
-        debit_acc.debits_posted += amount;
+        debit_snapshot.debits_pending -= amount;
+        debit_snapshot.debits_posted += amount;
 
-        let credit_acc = accounts
-            .get_mut(&transfer.credit_account_id)
+        let mut credit_snapshot = state
+            .accounts
+            .get(&transfer.credit_account_id)
+            .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.credit_account_id))?;
-        credit_acc.credits_pending -= amount;
-        credit_acc.credits_posted += amount;
+        credit_snapshot.credits_pending -= amount;
+        credit_snapshot.credits_posted += amount;
 
         transfer.flags = flags::POST_PENDING_TRANSFER;
         transfer.status = TwoPhaseStatus::Posted;
-        Ok(*transfer)
+
+        state.append_wal(&WalMutation::UpsertTransfer {
+            transfer,
+            debit_snapshot,
+            credit_snapshot,
+        })?;
+
+        state.accounts.insert(debit_snapshot.id, debit_snapshot);
+        state.accounts.insert(credit_snapshot.id, credit_snapshot);
+        state.transfers.insert(pending_id, transfer);
+        Ok(transfer)
     }
 
     /// Phase 2B (`VOID_PENDING`): Atomically rolls back pending transfer within the 10-second Undo window.
@@ -267,11 +433,12 @@ impl TigerBeetleCluster {
         &self,
         pending_id: u128,
     ) -> Result<TbTransfer, LedgerEngineError> {
-        let mut accounts = self.accounts.write().await;
-        let mut transfers = self.transfers.write().await;
+        let mut state = self.inner.write().await;
 
-        let transfer = transfers
-            .get_mut(&pending_id)
+        let mut transfer = state
+            .transfers
+            .get(&pending_id)
+            .copied()
             .ok_or(LedgerEngineError::PendingNotFound(pending_id))?;
 
         if transfer.status != TwoPhaseStatus::Pending {
@@ -284,28 +451,34 @@ impl TigerBeetleCluster {
         }
 
         let amount = transfer.amount_puls;
-        let debit_acc = accounts
-            .get_mut(&transfer.debit_account_id)
+        let mut debit_snapshot = state
+            .accounts
+            .get(&transfer.debit_account_id)
+            .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.debit_account_id))?;
-        debit_acc.debits_pending -= amount;
+        debit_snapshot.debits_pending -= amount;
 
-        let credit_acc = accounts
-            .get_mut(&transfer.credit_account_id)
+        let mut credit_snapshot = state
+            .accounts
+            .get(&transfer.credit_account_id)
+            .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.credit_account_id))?;
-        credit_acc.credits_pending -= amount;
+        credit_snapshot.credits_pending -= amount;
 
         transfer.flags = flags::VOID_PENDING_TRANSFER;
         transfer.status = TwoPhaseStatus::Voided;
-        Ok(*transfer)
-    }
-}
 
-/// Marker doc comment explaining direct async methods on `TigerBeetleCluster` (Rust 2024 native RPITIT).
-#[allow(dead_code)]
-fn _assert_send_sync<T: Send + Sync>() {}
-#[allow(dead_code)]
-fn _check_cluster() {
-    _assert_send_sync::<TigerBeetleCluster>();
+        state.append_wal(&WalMutation::UpsertTransfer {
+            transfer,
+            debit_snapshot,
+            credit_snapshot,
+        })?;
+
+        state.accounts.insert(debit_snapshot.id, debit_snapshot);
+        state.accounts.insert(credit_snapshot.id, credit_snapshot);
+        state.transfers.insert(pending_id, transfer);
+        Ok(transfer)
+    }
 }
 
 #[cfg(test)]
@@ -313,38 +486,46 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn two_phase_undo_restores_exact_balance_with_zero_drift() {
-        let cluster = TigerBeetleCluster::connect(vec!["127.0.0.1:3000".into()]);
-        cluster.ensure_account(10, 500_000).await.unwrap(); // 5,000 AFN
-        cluster.ensure_account(20, 100_000).await.unwrap(); // 1,000 AFN
+    async fn enforces_conservation_of_money_across_post_and_void() {
+        let tb = TigerBeetleCluster::connect(vec!["127.0.0.1:3000".into()]);
+        tb.ensure_account(1, 500_000).await.unwrap();
+        tb.ensure_account(2, 0).await.unwrap();
 
-        cluster
-            .create_pending_transfer(999, 10, 20, 150_000, TransferCode::P2pTransfer, 10)
+        tb.create_pending_transfer(99, 1, 2, 200_000, TransferCode::P2pTransfer, 10)
             .await
             .unwrap();
+        assert_eq!(tb.get_account(1).await.unwrap().available_balance_puls(), 300_000);
+        assert_eq!(tb.get_account(2).await.unwrap().available_balance_puls(), 0);
 
-        assert_eq!(cluster.get_account(10).await.unwrap().available_balance_puls(), 350_000);
-        assert_eq!(cluster.get_account(20).await.unwrap().available_balance_puls(), 100_000);
+        tb.void_pending_transfer(99).await.unwrap();
+        assert_eq!(tb.get_account(1).await.unwrap().available_balance_puls(), 500_000);
 
-        cluster.void_pending_transfer(999).await.unwrap();
-
-        assert_eq!(cluster.get_account(10).await.unwrap().available_balance_puls(), 500_000);
-        assert_eq!(cluster.get_account(20).await.unwrap().available_balance_puls(), 100_000);
+        tb.create_pending_transfer(100, 1, 2, 150_000, TransferCode::P2pTransfer, 10)
+            .await
+            .unwrap();
+        tb.post_pending_transfer(100).await.unwrap();
+        assert_eq!(tb.get_account(1).await.unwrap().available_balance_puls(), 350_000);
+        assert_eq!(tb.get_account(2).await.unwrap().available_balance_puls(), 150_000);
     }
 
     #[tokio::test]
-    async fn two_phase_post_settles_funds_atomically() {
-        let cluster = TigerBeetleCluster::connect(vec!["127.0.0.1:3000".into()]);
-        cluster.ensure_account(10, 500_000).await.unwrap();
-        cluster.ensure_account(20, 100_000).await.unwrap();
+    async fn recovers_exact_double_entry_state_from_wal_after_restart() {
+        let tmp_wal = std::env::temp_dir().join(format!("pbank_tb_test_{}.wal", uuid::Uuid::now_v7()));
+        {
+            let tb = TigerBeetleCluster::connect_with_wal(vec!["127.0.0.1:3000".into()], &tmp_wal).unwrap();
+            tb.ensure_account(10, 1_000_000).await.unwrap();
+            tb.ensure_account(20, 0).await.unwrap();
+            tb.create_pending_transfer(777, 10, 20, 250_000, TransferCode::P2pTransfer, 10)
+                .await
+                .unwrap();
+            tb.post_pending_transfer(777).await.unwrap();
+        }
 
-        cluster
-            .create_pending_transfer(1001, 10, 20, 150_000, TransferCode::P2pTransfer, 10)
-            .await
-            .unwrap();
-        cluster.post_pending_transfer(1001).await.unwrap();
-
-        assert_eq!(cluster.get_account(10).await.unwrap().available_balance_puls(), 350_000);
-        assert_eq!(cluster.get_account(20).await.unwrap().available_balance_puls(), 250_000);
+        let recovered =
+            TigerBeetleCluster::connect_with_wal(vec!["127.0.0.1:3000".into()], &tmp_wal).unwrap();
+        assert_eq!(recovered.get_account(10).await.unwrap().available_balance_puls(), 750_000);
+        assert_eq!(recovered.get_account(20).await.unwrap().available_balance_puls(), 250_000);
+        assert_eq!(recovered.list_account_transfers(10).await.len(), 1);
+        let _ = std::fs::remove_file(&tmp_wal);
     }
 }

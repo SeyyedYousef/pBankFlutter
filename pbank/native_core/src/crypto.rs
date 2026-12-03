@@ -17,6 +17,7 @@ pub enum CryptoError {
     NonNumericPin,
     InvalidAfghanPhone,
     InvalidAfghanIban,
+    InvalidAfPayPan,
 }
 
 /// Computes HMAC-SHA256 for device-bound transaction request signing.
@@ -156,6 +157,52 @@ pub fn validate_afghan_iban(iban_raw: &str) -> Result<String, CryptoError> {
     }
 
     Ok(cleaned)
+}
+
+/// Validates a 16-digit AfPay White Card PAN (`9704` national switch BIN + Luhn-16 check digit).
+pub fn validate_afpay_pan(pan_raw: &str) -> Result<String, CryptoError> {
+    let digits: String = pan_raw
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && *c != '-')
+        .collect();
+
+    if digits.len() != 16 || !digits.starts_with("9704") || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(CryptoError::InvalidAfPayPan);
+    }
+
+    let mut sum: u32 = 0;
+    for (idx, b) in digits.bytes().rev().enumerate() {
+        let mut d = u32::from(b - b'0');
+        if idx % 2 == 1 {
+            d *= 2;
+            if d > 9 {
+                d -= 9;
+            }
+        }
+        sum += d;
+    }
+
+    if sum % 10 != 0 {
+        return Err(CryptoError::InvalidAfPayPan);
+    }
+
+    Ok(digits)
+}
+
+/// Derives a 256-bit SQLCipher AES key via RFC 5869 HKDF-SHA256 (`Extract` + `Expand`) and zeroizes PRK.
+pub fn derive_hkdf_sqlcipher_key(hw_secret: &[u8], salt: &[u8]) -> Result<[u8; 32], CryptoError> {
+    if hw_secret.len() < 16 {
+        return Err(CryptoError::EmptyKey);
+    }
+    let effective_salt = if salt.is_empty() {
+        &[0u8; 32][..]
+    } else {
+        salt
+    };
+    let mut prk = sign_hmac_sha256(effective_salt, hw_secret)?;
+    let okm = sign_hmac_sha256(&prk, b"pbank-sqlcipher-v1\x01");
+    prk.zeroize();
+    okm
 }
 
 #[cfg(test)]

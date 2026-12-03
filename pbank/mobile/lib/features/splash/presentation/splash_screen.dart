@@ -1,20 +1,17 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../shared/ui/pbank_tokens.dart';
 
-/// Ultra-Minimal DESIGN.md Bank-Grade Splash Screen (`صفحه آغازین پی‌بانک`).
-///
-/// Displays ONLY the PBank Brushed Metallic Platinum monogram mark in the center
-/// of the screen with zero text, automatically matching the user's mobile theme:
-///   - Platinum Daylight (`#F4F5F3`)
-///   - Obsidian Dark (`#0B0D0C`)
-///   - True AMOLED (`#000000`)
+/// 1:1 `SplashScreen.tsx` (`صفحه آغازین پی‌بانک`):
+/// Displays ONLY the PBank Brushed Metallic Platinum monogram logo (`w-32 h-32` = `128x128`)
+/// in the dead center of the viewport with zero text, adapting to `light` / `dark` / `amoled`.
 class PBankSplashScreen extends StatefulWidget {
   const PBankSplashScreen({
     super.key,
     required this.onFinished,
-    this.duration = const Duration(milliseconds: 1900),
+    this.duration = const Duration(milliseconds: 1800),
   });
 
   final VoidCallback onFinished;
@@ -25,11 +22,17 @@ class PBankSplashScreen extends StatefulWidget {
 }
 
 class _PBankSplashScreenState extends State<PBankSplashScreen> {
+  Timer? _fadeTimer;
   Timer? _finishTimer;
+  bool _exiting = false;
 
   @override
   void initState() {
     super.initState();
+    final fadeMs = (widget.duration.inMilliseconds - 260).clamp(300, 10000);
+    _fadeTimer = Timer(Duration(milliseconds: fadeMs), () {
+      if (mounted) setState(() => _exiting = true);
+    });
     _finishTimer = Timer(widget.duration, () {
       if (mounted) widget.onFinished();
     });
@@ -37,67 +40,27 @@ class _PBankSplashScreenState extends State<PBankSplashScreen> {
 
   @override
   void dispose() {
+    _fadeTimer?.cancel();
     _finishTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final platformBrightness = MediaQuery.platformBrightnessOf(context);
-    final themeBg = Theme.of(context).scaffoldBackgroundColor;
-    final resolvedCanvas = themeBg != Colors.transparent
-        ? themeBg
-        : (platformBrightness == Brightness.dark
-              ? PBankColors.darkCanvas
-              : PBankColors.lightCanvas);
+    final palette = PBankPalette.of(context);
 
     return Semantics(
       label: 'پی‌بانک',
       child: GestureDetector(
         onTap: widget.onFinished,
+        behavior: HitTestBehavior.opaque,
         child: Scaffold(
-          backgroundColor: resolvedCanvas,
-          body: Center(
-            child: RepaintBoundary(
-              child: Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  gradient: PBankGradients.brushedMetallicPlatinum,
-                  borderRadius: BorderRadius.circular(30),
-                  border: Border.all(
-                    color: PBankColors.pistachioSurface.withValues(alpha: 0.38),
-                    width: 1.5,
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: <Widget>[
-                    const Text(
-                      'P',
-                      style: TextStyle(
-                        fontFamily: PBankTypography.latinTabularFont,
-                        fontSize: 50,
-                        fontWeight: FontWeight.w900,
-                        color: PBankColors.darkTextPrimary,
-                      ),
-                    ),
-                    Positioned(
-                      top: 20,
-                      right: 20,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: const BoxDecoration(
-                          color: PBankColors.pistachioSurface,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+          backgroundColor: palette.canvas,
+          body: AnimatedOpacity(
+            opacity: _exiting ? 0.0 : 1.0,
+            duration: const Duration(milliseconds: 260),
+            child: const Center(
+              child: PBankVaultMonogram(size: 128, darkSurface: true),
             ),
           ),
         ),

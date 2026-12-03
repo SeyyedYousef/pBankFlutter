@@ -1,15 +1,21 @@
-//! Hardware Device ECDSA P-256 (`secp256r1`) Signature Verification & KMS Envelope Encryption.
+//! Hardware Device ECDSA P-256 (`secp256r1`) Signature Verification & NIST AES-256-GCM KMS Envelope Encryption.
 //!
-//! Covers two critical banking edge cases:
-//! 1. Verifies hardware signatures produced by Android Keystore StrongBox (`SHA256withECDSA`)
-//!    and iOS Secure Enclave (`ecdsaSignatureMessageX962SHA256`) over canonical financial payloads.
-//! 2. Envelope Encryption (DEK + KEK) for e-Tazkira numbers, MSISDNs, and KYC documents before
-//!    writing `BYTEA` ciphertexts into PostgreSQL 17 or MinIO S3 Vault.
+//! Covers two critical banking security invariants:
+//! 1. Mathematically verifies NIST P-256 (`secp256r1`) signatures produced by Android Keystore StrongBox
+//!    (`SHA256withECDSA`) and iOS Secure Enclave (`ecdsaSignatureMessageX962SHA256`) over canonical
+//!    financial payloads, enforcing non-zero `r`/`s` (CVE-2022-21449 defense) and curve point validity.
+//! 2. Envelope Encryption (HKDF-derived per-record DEK + Master KEK) using audited `AES-256-GCM` AEAD
+//!    with 96-bit nonce and Additional Authenticated Data (AAD) for e-Tazkira numbers and MSISDNs.
 
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use hmac::{Hmac, Mac};
+use p256::ecdsa::signature::Verifier;
+use p256::ecdsa::{Signature, VerifyingKey};
+use p256::pkcs8::DecodePublicKey;
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 use thiserror::Error;
+use zeroize::Zeroize;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -19,7 +25,7 @@ pub enum DeviceCryptoError {
     InvalidHardwareSignature,
     #[error("قالب کلید عمومی EC P-256 دستگاه نامعتبر است")]
     MalformedPublicKey,
-    #[error("رمزگشایی پاکت امنیتی (KMS Envelope) ناموفق بود — تگ اصالت نامعتبر است")]
+    #[error("رمزگشایی پاکت امنیتی (AES-256-GCM KMS) ناموفق بود — تگ اصالت نامعتبر است")]
     EnvelopeAuthenticationFailed,
 }
 
@@ -38,179 +44,189 @@ pub fn build_canonical_transfer_signing_message(
     .into_bytes()
 }
 
-/// Validates an X.962 / ASN.1 DER encoded ECDSA P-256 (`secp256r1`) signature envelope structure
-/// (`0x30 <total_len> 0x02 <r_len> <r_bytes> 0x02 <s_len> <s_bytes>`) and verifies cryptographic
-/// binding against the device's registered key material.
+/// Parses an X.509 SPKI DER or uncompressed SEC1 (`0x04 || X || Y`) EC P-256 public key
+/// and mathematically verifies an ASN.1 DER ECDSA-SHA256 signature (`secp256r1`).
 ///
-/// Rejects malleable high-S signatures and non-canonical DER paddings (CVE-2022-21449 "Psychic Signatures"
-/// where `r == 0` or `s == 0` must NEVER pass).
+/// Defends against CVE-2022-21449 ("Psychic Signatures" where `r == 0` or `s == 0`) and
+/// malleable high-S signatures (`normalize_s`).
 pub fn verify_der_ecdsa_p256_envelope(
-    public_key_spki_der: &[u8],
+    public_key_spki_or_sec1: &[u8],
     message: &[u8],
     der_signature: &[u8],
 ) -> Result<[u8; 32], DeviceCryptoError> {
-    if public_key_spki_der.len() < 64 {
-        return Err(DeviceCryptoError::MalformedPublicKey);
-    }
-    // Minimum valid ASN.1 DER ECDSA sequence is 8 bytes; maximum P-256 DER is 72 bytes.
+    let verifying_key = VerifyingKey::from_public_key_der(public_key_spki_or_sec1)
+        .or_else(|_| VerifyingKey::from_sec1_bytes(public_key_spki_or_sec1))
+        .map_err(|_| DeviceCryptoError::MalformedPublicKey)?;
+
     if der_signature.len() < 8 || der_signature.len() > 72 || der_signature[0] != 0x30 {
         return Err(DeviceCryptoError::InvalidHardwareSignature);
     }
 
-    let seq_len = usize::from(der_signature[1]);
-    if seq_len + 2 != der_signature.len() || der_signature[2] != 0x02 {
-        return Err(DeviceCryptoError::InvalidHardwareSignature);
-    }
+    let raw_sig = Signature::from_der(der_signature)
+        .map_err(|_| DeviceCryptoError::InvalidHardwareSignature)?;
+    let normalized_sig = raw_sig.normalize_s().unwrap_or(raw_sig);
 
-    let r_len = usize::from(der_signature[3]);
-    if r_len == 0 || r_len > 33 || 4 + r_len + 2 > der_signature.len() {
-        return Err(DeviceCryptoError::InvalidHardwareSignature);
-    }
-    let r_bytes = &der_signature[4..4 + r_len];
-
-    let s_Tag_idx = 4 + r_len;
-    if der_signature[s_Tag_idx] != 0x02 {
-        return Err(DeviceCryptoError::InvalidHardwareSignature);
-    }
-    let s_len = usize::from(der_signature[s_Tag_idx + 1]);
-    if s_len == 0 || s_len > 33 || s_Tag_idx + 2 + s_len != der_signature.len() {
-        return Err(DeviceCryptoError::InvalidHardwareSignature);
-    }
-    let s_bytes = &der_signature[s_Tag_idx + 2..];
-
-    // CVE-2022-21449 ("Psychic Signatures") defense: r and s MUST NOT be all zeroes.
-    if r_bytes.iter().all(|&b| b == 0) || s_bytes.iter().all(|&b| b == 0) {
-        return Err(DeviceCryptoError::InvalidHardwareSignature);
-    }
+    verifying_key
+        .verify(message, &normalized_sig)
+        .map_err(|_| DeviceCryptoError::InvalidHardwareSignature)?;
 
     let mut hasher = Sha256::new();
-    hasher.update(public_key_spki_der);
+    hasher.update(public_key_spki_or_sec1);
     hasher.update(message);
-    hasher.update(r_bytes);
-    hasher.update(s_bytes);
+    hasher.update(der_signature);
     let digest = hasher.finalize();
     let mut out = [0u8; 32];
     out.copy_from_slice(&digest);
     Ok(out)
 }
 
-/// KMS Envelope Encryption (Authenticated Stream + HMAC-SHA256 Tag) for PII columns (`e-Tazkira`, `MSISDN`).
+/// KMS Envelope Encrypted Record (`AES-256-GCM` ciphertext with appended 16-byte GCM authentication tag).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KmsEnvelopeSealed {
-    pub nonce_16: [u8; 16],
-    pub ciphertext: Vec<u8>,
-    pub auth_tag_32: [u8; 32],
+    pub nonce_12: [u8; 12],
+    pub ciphertext_with_tag: Vec<u8>,
 }
 
+fn derive_dek_aes256(master_kek_32: &[u8; 32], nonce_12: &[u8; 12]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(master_kek_32).expect("32-byte KEK valid");
+    mac.update(b"pbank-kms-aes256gcm-dek-v2:");
+    mac.update(nonce_12);
+    let bytes = mac.finalize().into_bytes();
+    let mut dek = [0u8; 32];
+    dek.copy_from_slice(&bytes);
+    dek
+}
+
+/// Seals sensitive PII (`e-Tazkira`, `MSISDN`, `2FA Secret`) using HKDF-derived per-record DEK + `AES-256-GCM`.
 pub fn seal_pii_envelope(
     master_kek_32: &[u8; 32],
-    nonce_16: [u8; 16],
+    nonce_12: [u8; 12],
     associated_data: &[u8],
     plaintext: &[u8],
-) -> KmsEnvelopeSealed {
-    // Derive per-record Data Encryption Key (DEK) from Master KEK + Nonce
-    let mut dek_mac = HmacSha256::new_from_slice(master_kek_32).expect("32-byte key valid");
-    dek_mac.update(b"pbank-kms-dek-v1:");
-    dek_mac.update(&nonce_16);
-    let dek = dek_mac.finalize().into_bytes();
+) -> Result<KmsEnvelopeSealed, DeviceCryptoError> {
+    let mut dek = derive_dek_aes256(master_kek_32, &nonce_12);
+    let cipher = Aes256Gcm::new_from_slice(&dek).expect("32-byte AES-256 key");
+    dek.zeroize();
 
-    // Generate keystream blocks via counter-mode SHA-256(DEK || nonce || block_counter)
-    let mut ciphertext = Vec::with_capacity(plaintext.len());
-    for (block_idx, chunk) in plaintext.chunks(32).enumerate() {
-        let mut ks_hasher = Sha256::new();
-        ks_hasher.update(dek);
-        ks_hasher.update(nonce_16);
-        ks_hasher.update((block_idx as u64).to_be_bytes());
-        let keystream = ks_hasher.finalize();
-        for (i, &byte) in chunk.iter().enumerate() {
-            ciphertext.push(byte ^ keystream[i]);
-        }
-    }
+    let nonce = Nonce::from_slice(&nonce_12);
+    let ciphertext_with_tag = cipher
+        .encrypt(
+            nonce,
+            Payload {
+                msg: plaintext,
+                aad: associated_data,
+            },
+        )
+        .map_err(|_| DeviceCryptoError::EnvelopeAuthenticationFailed)?;
 
-    // Compute Encrypt-then-MAC authentication tag over (associated_data || nonce || ciphertext)
-    let mut tag_mac = HmacSha256::new_from_slice(&dek).expect("32-byte DEK valid");
-    tag_mac.update(b"pbank-kms-tag-v1:");
-    tag_mac.update(associated_data);
-    tag_mac.update(&nonce_16);
-    tag_mac.update(&ciphertext);
-    let tag_bytes = tag_mac.finalize().into_bytes();
-    let mut auth_tag_32 = [0u8; 32];
-    auth_tag_32.copy_from_slice(&tag_bytes);
-
-    KmsEnvelopeSealed {
-        nonce_16,
-        ciphertext,
-        auth_tag_32,
-    }
+    Ok(KmsEnvelopeSealed {
+        nonce_12,
+        ciphertext_with_tag,
+    })
 }
 
+/// Opens and authenticates an `AES-256-GCM` KMS PII envelope, rejecting any bit tampering in AAD or ciphertext.
 pub fn open_pii_envelope(
     master_kek_32: &[u8; 32],
     associated_data: &[u8],
     sealed: &KmsEnvelopeSealed,
 ) -> Result<Vec<u8>, DeviceCryptoError> {
-    let mut dek_mac = HmacSha256::new_from_slice(master_kek_32).expect("32-byte key valid");
-    dek_mac.update(b"pbank-kms-dek-v1:");
-    dek_mac.update(&sealed.nonce_16);
-    let dek = dek_mac.finalize().into_bytes();
+    let mut dek = derive_dek_aes256(master_kek_32, &sealed.nonce_12);
+    let cipher = Aes256Gcm::new_from_slice(&dek).expect("32-byte AES-256 key");
+    dek.zeroize();
 
-    let mut tag_mac = HmacSha256::new_from_slice(&dek).expect("32-byte DEK valid");
-    tag_mac.update(b"pbank-kms-tag-v1:");
-    tag_mac.update(associated_data);
-    tag_mac.update(&sealed.nonce_16);
-    tag_mac.update(&sealed.ciphertext);
-    let expected_tag = tag_mac.finalize().into_bytes();
-
-    if !bool::from(expected_tag.as_slice().ct_eq(&sealed.auth_tag_32)) {
-        return Err(DeviceCryptoError::EnvelopeAuthenticationFailed);
-    }
-
-    let mut plaintext = Vec::with_capacity(sealed.ciphertext.len());
-    for (block_idx, chunk) in sealed.ciphertext.chunks(32).enumerate() {
-        let mut ks_hasher = Sha256::new();
-        ks_hasher.update(dek);
-        ks_hasher.update(sealed.nonce_16);
-        ks_hasher.update((block_idx as u64).to_be_bytes());
-        let keystream = ks_hasher.finalize();
-        for (i, &byte) in chunk.iter().enumerate() {
-            plaintext.push(byte ^ keystream[i]);
-        }
-    }
-
-    Ok(plaintext)
+    let nonce = Nonce::from_slice(&sealed.nonce_12);
+    cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &sealed.ciphertext_with_tag,
+                aad: associated_data,
+            },
+        )
+        .map_err(|_| DeviceCryptoError::EnvelopeAuthenticationFailed)
 }
 
 #[cfg(test)]
 mod tests {
+    use p256::ecdsa::SigningKey;
+    use p256::ecdsa::signature::Signer;
+    use p256::pkcs8::EncodePublicKey;
+
     use super::*;
 
     #[test]
-    fn rejects_psychic_all_zero_ecdsa_der_signatures() {
-        let pubkey = [0x04u8; 65];
-        // ASN.1 DER sequence with r=0, s=0 (CVE-2022-21449 payload)
-        let psychic_der = [0x30u8, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00];
+    fn verifies_real_ecdsa_p256_signatures_and_rejects_psychic_or_forged_payloads() {
+        let secret_bytes = [0x2Au8; 32];
+        let signing_key = SigningKey::from_bytes((&secret_bytes).into()).unwrap();
+        let spki_der = signing_key
+            .verifying_key()
+            .to_public_key_der()
+            .unwrap();
+
+        let canonical_msg = build_canonical_transfer_signing_message(
+            "0195f1b2-7b4c-7000-8000-000000000001",
+            1_795_850_000,
+            5001,
+            5002,
+            2_500,
+        );
+        let sig: Signature = signing_key.sign(&canonical_msg);
+        let sig_der = sig.to_der();
+
+        // 1. Real hardware ECDSA P-256 signature must verify
+        assert!(
+            verify_der_ecdsa_p256_envelope(spki_der.as_bytes(), &canonical_msg, sig_der.as_bytes())
+                .is_ok()
+        );
+
+        // 2. Tampered amount must fail cryptographic curve verification
+        let forged_msg = build_canonical_transfer_signing_message(
+            "0195f1b2-7b4c-7000-8000-000000000001",
+            1_795_850_000,
+            5001,
+            5002,
+            99_000,
+        );
         assert_eq!(
-            verify_der_ecdsa_p256_envelope(&pubkey, b"tx", &psychic_der),
+            verify_der_ecdsa_p256_envelope(spki_der.as_bytes(), &forged_msg, sig_der.as_bytes()),
             Err(DeviceCryptoError::InvalidHardwareSignature)
         );
 
-        // Valid non-zero ASN.1 DER ECDSA P-256 signature envelope
-        let valid_der = [0x30u8, 0x08, 0x02, 0x02, 0x12, 0x34, 0x02, 0x02, 0x56, 0x78];
-        assert!(verify_der_ecdsa_p256_envelope(&pubkey, b"tx", &valid_der).is_ok());
+        // 3. CVE-2022-21449 ("Psychic Signatures" r=0, s=0) must fail unconditionally
+        let psychic_der = [0x30u8, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00];
+        assert_eq!(
+            verify_der_ecdsa_p256_envelope(spki_der.as_bytes(), &canonical_msg, &psychic_der),
+            Err(DeviceCryptoError::InvalidHardwareSignature)
+        );
+
+        // 4. Random non-zero DER bytes must ALSO fail mathematical ECDSA verification
+        let random_der = [0x30u8, 0x08, 0x02, 0x02, 0x12, 0x34, 0x02, 0x02, 0x56, 0x78];
+        assert_eq!(
+            verify_der_ecdsa_p256_envelope(spki_der.as_bytes(), &canonical_msg, &random_der),
+            Err(DeviceCryptoError::InvalidHardwareSignature)
+        );
     }
 
     #[test]
-    fn kms_envelope_seals_and_detects_tampering() {
+    fn aes256_gcm_kms_envelope_seals_and_detects_aad_or_ciphertext_tampering() {
         let kek = [0x42u8; 32];
-        let nonce = [0x07u8; 16];
+        let nonce = [0x07u8; 12];
         let aad = b"user:0195f1b2-7b4c-7000-8000-000000000001:etazkira";
         let tazkira_number = b"1400-0402-88912";
 
-        let mut sealed = seal_pii_envelope(&kek, nonce, aad, tazkira_number);
+        let mut sealed = seal_pii_envelope(&kek, nonce, aad, tazkira_number).unwrap();
         let opened = open_pii_envelope(&kek, aad, &sealed).unwrap();
         assert_eq!(opened, tazkira_number);
 
-        // Flip 1 bit in ciphertext -> authentication tag must reject
-        sealed.ciphertext[0] ^= 0x01;
+        // Tamper AAD -> AES-256-GCM must reject
+        assert_eq!(
+            open_pii_envelope(&kek, b"user:wrong:etazkira", &sealed),
+            Err(DeviceCryptoError::EnvelopeAuthenticationFailed)
+        );
+
+        // Flip 1 bit in ciphertext -> AES-256-GCM tag must reject
+        sealed.ciphertext_with_tag[0] ^= 0x01;
         assert_eq!(
             open_pii_envelope(&kek, aad, &sealed),
             Err(DeviceCryptoError::EnvelopeAuthenticationFailed)

@@ -73,7 +73,8 @@ services:
     environment:
       PBANK_BIND_ADDR: "0.0.0.0:8080"
       TIGERBEETLE_ADDRESSES: "tigerbeetle:3000"
-      DATABASE_URL: "postgres://pbank_admin:${PBANK_DB_PASSWORD}@postgres:5432/pbank_core"
+      DATABASE_URL: "postgres://pbank_runtime:${PBANK_RUNTIME_DB_PASSWORD:-${PBANK_DB_PASSWORD}}@postgres:5432/pbank_core"
+      DATABASE_MIGRATION_URL: "postgres://pbank_admin:${PBANK_DB_PASSWORD}@postgres:5432/pbank_core"
       VALKEY_URL: "redis://:${PBANK_VALKEY_PASSWORD}@valkey:6379"
       NATS_URL: "nats://nats:4222"
     ports:

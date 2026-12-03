@@ -59,6 +59,16 @@ const REQUIRED_FILES = [
   'backend/src/modules/cards/application.rs',
   'backend/tests/ledger_2pc_integration_test.rs',
   'mobile/pubspec.yaml',
+  'mobile/assets/fonts/Vazirmatn-Regular.ttf',
+  'mobile/assets/fonts/Vazirmatn-Medium.ttf',
+  'mobile/assets/fonts/Vazirmatn-SemiBold.ttf',
+  'mobile/assets/fonts/Vazirmatn-Bold.ttf',
+  'mobile/assets/fonts/PlusJakartaSans-Medium.ttf',
+  'mobile/assets/fonts/PlusJakartaSans-Bold.ttf',
+  'mobile/assets/fonts/JetBrainsMono-Medium.ttf',
+  'mobile/lib/features/home/presentation/history_screen.dart',
+  'mobile/lib/features/services/presentation/afghan_daily_tools_screen.dart',
+  'scripts/build_native_core.mjs',
   'mobile/analysis_options.yaml',
   'mobile/android/settings.gradle.kts',
   'mobile/android/gradle.properties',
@@ -186,8 +196,10 @@ const FORBIDDEN_IRANIAN_TERMS = [
 const REQUIRED_API_ROUTES = [
   '/healthz',
   '/metrics',
+  '/v1/security/self-test',
   '/v1/auth/attestation/nonce',
   '/v1/auth/otp/request',
+  '/v1/auth/otp/verify',
   '/v1/wallet/{tb_account_id}',
   '/v1/wallet/{tb_account_id}/reconcile',
   '/v1/wallet/{tb_account_id}/statement',
@@ -196,6 +208,7 @@ const REQUIRED_API_ROUTES = [
   '/v1/utilities/topup/execute',
   '/v1/utilities/breshna/execute',
   '/v1/kyc/sessions',
+  '/v1/kyc/sessions/{id}/submit',
   '/v1/cards/white/link',
   '/v1/rewards/claim',
   '/v1/premium/activate',
@@ -205,12 +218,16 @@ const REQUIRED_API_ROUTES = [
 const PLACEHOLDER_REGEX = /\b(TODO|FIXME|PLACEHOLDER|unimplemented!|todo!)\b/;
 const EMOJI_REGEX = /\p{Extended_Pictographic}/u;
 
+const IGNORED_DIRS = new Set(['.dart_tool', 'build', 'target', 'node_modules', '.gradle', 'Pods']);
+const BINARY_EXTS = new Set(['.ttf', '.otf', '.png', '.jpg', '.jpeg', '.webp', '.dill', '.so', '.a', '.dll', '.jar']);
+
 function walk(dir, acc = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(full, acc);
-    } else {
+    } else if (!BINARY_EXTS.has(path.extname(entry.name).toLowerCase())) {
       acc.push(full);
     }
   }
@@ -363,6 +380,26 @@ if (!infoPlist.includes('<key>NSAllowsArbitraryLoads</key>') || !infoPlist.inclu
 const rolesSql = fs.readFileSync(path.join(ROOT, 'infra/postgres/init_roles.sql'), 'utf8');
 if (!rolesSql.includes('NOBYPASSRLS') || !rolesSql.includes('NOSUPERUSER')) {
   errors.push('POSTGRES ROLE REGRESSION: pbank_runtime must enforce NOBYPASSRLS and NOSUPERUSER');
+}
+
+// 5. Cryptographic, SQL Migration & Clean Repo Assertions
+const cargoBackend = fs.readFileSync(path.join(ROOT, 'backend/Cargo.toml'), 'utf8');
+for (const dep of ['p256', 'aes-gcm', 'subtle', 'zeroize']) {
+  if (!cargoBackend.includes(dep)) {
+    errors.push(`MISSING STANDARD CRYPTO CRATE "${dep}" in backend/Cargo.toml`);
+  }
+}
+
+const schema0001 = fs.readFileSync(
+  path.join(ROOT, 'backend/migrations/0001_pbank_core_schema.sql'),
+  'utf8'
+);
+if (!schema0001.includes('CREATE TABLE audit_logs') || !schema0001.includes('topic VARCHAR')) {
+  errors.push('SQL SCHEMA REGRESSION: 0001_pbank_core_schema.sql missing audit_logs or outbox topic');
+}
+
+if (fs.existsSync(path.resolve(process.cwd(), 'native_flutter_rust'))) {
+  errors.push('DUPLICATE PROTOTYPE FOLDER: native_flutter_rust must remain removed');
 }
 
 if (errors.length > 0) {

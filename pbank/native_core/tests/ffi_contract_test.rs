@@ -11,7 +11,8 @@ use std::ffi::CString;
 
 use pbank_native_core::{
     pbank_analyze_kyc_image, pbank_constant_time_eq, pbank_derive_sqlcipher_key,
-    pbank_hmac_sha256, pbank_run_rasp_check, pbank_validate_card_pin,
+    pbank_hmac_sha256, pbank_run_rasp_check, pbank_validate_afghan_iban,
+    pbank_validate_afpay_pan, pbank_validate_card_pin,
 };
 
 #[test]
@@ -108,6 +109,14 @@ fn ffi_hkdf_sqlcipher_key_and_hmac_and_pin() {
     let strong_pin = CString::new("4829").unwrap();
     assert_eq!(unsafe { pbank_validate_card_pin(weak_pin.as_ptr()) }, 0);
     assert_eq!(unsafe { pbank_validate_card_pin(strong_pin.as_ptr()) }, 1);
+
+    let valid_pan = CString::new("9704123456789015").unwrap();
+    let invalid_pan = CString::new("4111111111111111").unwrap();
+    assert_eq!(unsafe { pbank_validate_afpay_pan(valid_pan.as_ptr()) }, 1);
+    assert_eq!(unsafe { pbank_validate_afpay_pan(invalid_pan.as_ptr()) }, 0);
+
+    let bad_iban = CString::new("AF00INVALIDIBAN0000000000000").unwrap();
+    assert_eq!(unsafe { pbank_validate_afghan_iban(bad_iban.as_ptr()) }, 0);
 
     let rasp = pbank_run_rasp_check();
     assert_eq!(rasp.is_compromised, u8::from(rasp.threat_bitmask != 0));

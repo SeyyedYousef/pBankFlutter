@@ -64,6 +64,10 @@ uint8_t pbank_derive_sqlcipher_key(
 
 uint8_t pbank_validate_card_pin(const char *pin_cstr);
 
+uint8_t pbank_validate_afpay_pan(const char *pan_cstr);
+
+uint8_t pbank_validate_afghan_iban(const char *iban_cstr);
+
 uint8_t pbank_constant_time_eq(
     const uint8_t *a_ptr,
     const uint8_t *b_ptr,

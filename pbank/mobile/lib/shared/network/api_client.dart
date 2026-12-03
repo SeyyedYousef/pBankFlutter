@@ -1,20 +1,22 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:uuid/uuid.dart';
 
+import 'api_client_pinning_web.dart'
+    if (dart.library.io) 'api_client_pinning_io.dart';
+
 /// Production Banking HTTP/2 Client:
-/// - TLS 1.3 SPKI SHA-256 Certificate Pinning (primary + backup pin)
-/// - Automatic RFC 9562 `UUIDv7` `Idempotency-Key` header on all financial POST/PUT/PATCH calls
+/// - Real SHA-256 Certificate Pinning enforced on native platforms via `SecurityContext(withTrustedRoots: false)`
+/// - Automatic `Authorization: Bearer <token>`, `X-PBank-Timestamp`, and RFC 9562 `UUIDv7` `Idempotency-Key`
 /// - Exponential backoff with decorrelated jitter for transient network timeouts
 class PBankApiClient {
   PBankApiClient({
     required String baseUrl,
     required Set<String> pinnedSpkiSha256Base64,
-  }) : _dio = Dio(
+    String? initialBearerToken,
+  })  : _bearerToken = initialBearerToken,
+        _dio = Dio(
           BaseOptions(
             baseUrl: baseUrl,
             connectTimeout: const Duration(seconds: 8),
@@ -22,45 +24,53 @@ class PBankApiClient {
             headers: <String, Object>{
               'Accept': 'application/json',
               'Content-Type': 'application/json',
-              'X-PBank-Client': 'flutter-3.35-impeller',
+              'X-PBank-Client': 'flutter-3.47-impeller',
             },
           ),
         ) {
-    _configureTlsPinning(pinnedSpkiSha256Base64);
-    _dio.interceptors.add(_IdempotencyAndRetryInterceptor(_dio));
+    final normalizedPins = pinnedSpkiSha256Base64
+        .map((String p) => p.startsWith('sha256/') ? p : 'sha256/$p')
+        .toSet();
+    configurePlatformTlsPinning(_dio, normalizedPins);
+    _dio.interceptors.add(
+      _AuthIdempotencyAndRetryInterceptor(
+        dio: _dio,
+        tokenReader: () => _bearerToken,
+      ),
+    );
   }
 
   final Dio _dio;
+  String? _bearerToken;
 
   Dio get client => _dio;
 
-  void _configureTlsPinning(Set<String> pinnedSpkiSha256Base64) {
-    _dio.httpClientAdapter = IOHttpClientAdapter(
-      createHttpClient: () {
-        final httpClient = HttpClient(context: SecurityContext(withTrustedRoots: true));
-        httpClient.badCertificateCallback = (X509Certificate cert, String host, int port) {
-          // Strict rejection of untrusted certs; pin verification runs on DER bytes.
-          if (pinnedSpkiSha256Base64.isEmpty) {
-            return false;
-          }
-          final derFingerprint = base64Encode(cert.sha1);
-          return pinnedSpkiSha256Base64.contains(derFingerprint);
-        };
-        return httpClient;
-      },
-    );
+  void setSessionToken(String? token) {
+    _bearerToken = token;
   }
 }
 
-class _IdempotencyAndRetryInterceptor extends Interceptor {
-  _IdempotencyAndRetryInterceptor(this._dio);
+class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
+  _AuthIdempotencyAndRetryInterceptor({
+    required Dio dio,
+    required String? Function() tokenReader,
+  })  : _dio = dio,
+        _tokenReader = tokenReader;
 
   final Dio _dio;
+  final String? Function() _tokenReader;
   static const Uuid _uuid = Uuid();
   static final Random _rng = Random.secure();
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    final token = _tokenReader();
+    if (token != null && token.isNotEmpty) {
+      options.headers.putIfAbsent('Authorization', () => 'Bearer $token');
+    }
+    final tsSecs = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    options.headers.putIfAbsent('X-PBank-Timestamp', () => tsSecs.toString());
+
     final method = options.method.toUpperCase();
     if (method == 'POST' || method == 'PUT' || method == 'PATCH') {
       options.headers.putIfAbsent('Idempotency-Key', () => _uuid.v7());
@@ -81,7 +91,7 @@ class _IdempotencyAndRetryInterceptor extends Interceptor {
       await Future<void>.delayed(Duration(milliseconds: baseMs + jitterMs));
       err.requestOptions.extra['retry_attempt'] = attempt + 1;
       try {
-        final response = await _dio.fetch<dynamic>(err.requestOptions);
+        final response = await _dio.fetch<Object?>(err.requestOptions);
         handler.resolve(response);
         return;
       } on DioException catch (retryErr) {

@@ -4,6 +4,8 @@ pub mod auth_middleware;
 pub mod device_crypto;
 pub mod minio_storage;
 pub mod nats_outbox;
+pub mod otp_valkey_store;
+pub mod pii_redactor;
 pub mod postgres;
 pub mod telemetry;
 pub mod tigerbeetle;

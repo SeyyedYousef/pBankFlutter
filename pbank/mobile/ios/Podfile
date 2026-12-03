@@ -37,7 +37,8 @@ post_install do |installer|
     flutter_additional_ios_build_settings(target)
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
-      # Strip symbols and enforce stack protector on native pods in Release
+      config.build_settings['LIBRARY_SEARCH_PATHS'] ||= ['$(inherited)', '$(PROJECT_DIR)/Frameworks']
+      config.build_settings['OTHER_LDFLAGS'] ||= ['$(inherited)', '-force_load', '$(PROJECT_DIR)/Frameworks/libpbank_native_core.a']
       if config.name == 'Release'
         config.build_settings['STRIP_INSTALLED_PRODUCT'] = 'YES'
         config.build_settings['COPY_PHASE_STRIP'] = 'YES'

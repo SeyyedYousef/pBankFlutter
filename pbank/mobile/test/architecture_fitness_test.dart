@@ -56,7 +56,7 @@ void main() {
   });
 
   test('Zero forbidden Iranian terms exist in Afghan Dari UI code', () {
-    const forbiddenTerms = <String>[
+    const forbiddenExactSubstrings = <String>[
       'پیامک',
       'رمز پویا',
       'کارت ملی',
@@ -66,16 +66,15 @@ void main() {
       'فروردین',
       'اردیبهشت',
       'خرداد',
-      'تیر',
       'مرداد',
       'شهریور',
-      'مهر',
       'آبان',
       'آذر',
-      'دی',
       'بهمن',
       'اسفند',
     ];
+    // Short 2-3 letter month words checked on Persian word boundaries so words like 'معتمدی' or 'ودیعه' are not misclassified
+    const forbiddenStandaloneWords = <String>['تیر', 'مهر', 'دی'];
 
     final dartFiles = libDir
         .listSync(recursive: true)
@@ -84,11 +83,19 @@ void main() {
 
     for (final file in dartFiles) {
       final content = file.readAsStringSync();
-      for (final term in forbiddenTerms) {
+      for (final term in forbiddenExactSubstrings) {
         expect(
           content.contains(term),
           isFalse,
           reason: '${file.path} contains forbidden non-Afghan term: $term',
+        );
+      }
+      for (final word in forbiddenStandaloneWords) {
+        final re = RegExp('(^|[^\\u0600-\\u06FF\\u200C])$word(\$|[^\\u0600-\\u06FF\\u200C])');
+        expect(
+          re.hasMatch(content),
+          isFalse,
+          reason: '${file.path} contains forbidden standalone non-Afghan month: $word',
         );
       }
     }

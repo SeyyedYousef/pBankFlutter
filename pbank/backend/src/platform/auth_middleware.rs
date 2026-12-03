@@ -1,16 +1,20 @@
-//! Hardware-Bound Request Authentication, Anti-Replay Window & Device Attestation Middleware.
+//! Hardware-Bound Request Authentication, Signed Bearer Session Tokens, Anti-Replay Window & Device Attestation.
 //!
-//! Enforces on every sensitive banking endpoint:
-//! 1. `X-PBank-Timestamp` within ±30 seconds of server UTC (prevents replay attacks)
-//! 2. `X-PBank-Device-Sig` HMAC-SHA256 / hardware signature verification
-//! 3. Server-issued single-use attestation nonces for Google Play Integrity & Apple App Attest
+//! Enforces on sensitive banking endpoints:
+//! 1. Signed stateless/revocable Bearer Session Token (`pbank_v1.<claims_b64url>.<hmac_sha256_hex>`)
+//! 2. `X-PBank-Timestamp` within ±30 seconds of server UTC (prevents replay attacks)
+//! 3. `X-PBank-Device-Sig` HMAC-SHA256 / ECDSA P-256 hardware signature verification
+//! 4. Server-issued single-use attestation nonces for Google Play Integrity & Apple App Attest
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -69,6 +73,86 @@ impl AttestationNonceRegistry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionTokenClaims {
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub tb_account_id: u128,
+    pub exp_unix: i64,
+}
+
+#[derive(Clone)]
+pub struct SessionTokenSigner {
+    secret: Arc<Vec<u8>>,
+}
+
+impl SessionTokenSigner {
+    pub fn new(secret: Vec<u8>) -> Self {
+        Self {
+            secret: Arc::new(secret),
+        }
+    }
+
+    pub fn from_env() -> Self {
+        let raw = std::env::var("PBANK_SESSION_HMAC_SECRET")
+            .unwrap_or_else(|_| "pbank-kabul-core-hmac-256-session-signing-secret-v1".into());
+        Self::new(raw.into_bytes())
+    }
+
+    pub fn sign_token(&self, claims: &SessionTokenClaims) -> String {
+        let json_bytes = serde_json::to_vec(claims).expect("claims serialize");
+        let payload_b64 = URL_SAFE_NO_PAD.encode(&json_bytes);
+        let mut mac = HmacSha256::new_from_slice(&self.secret).expect("valid HMAC key");
+        mac.update(b"pbank_v1.");
+        mac.update(payload_b64.as_bytes());
+        let sig_hex = hex::encode(mac.finalize().into_bytes());
+        format!("pbank_v1.{payload_b64}.{sig_hex}")
+    }
+
+    pub fn verify_token(&self, token: &str) -> Result<SessionTokenClaims, &'static str> {
+        let parts: Vec<&str> = token.trim().split('.').collect();
+        if parts.len() != 3 || parts[0] != "pbank_v1" {
+            return Err("ساختار توکن نشست پی‌بانک معتبر نیست");
+        }
+        let sig_bytes = hex::decode(parts[2]).map_err(|_| "امضای توکن نشست معتبر نیست")?;
+        let mut mac = HmacSha256::new_from_slice(&self.secret).expect("valid HMAC key");
+        mac.update(b"pbank_v1.");
+        mac.update(parts[1].as_bytes());
+        mac.verify_slice(&sig_bytes)
+            .map_err(|_| "امضای توکن نشست دست‌کاری شده است")?;
+
+        let json_bytes = URL_SAFE_NO_PAD
+            .decode(parts[1])
+            .map_err(|_| "بدنه توکن نشست قابل خواندن نیست")?;
+        let claims: SessionTokenClaims =
+            serde_json::from_slice(&json_bytes).map_err(|_| "محتوای توکن نشست نامعتبر است")?;
+
+        if Utc::now().timestamp() > claims.exp_unix {
+            return Err("نشست امنیتی منقضی شده است؛ لطفاً دوباره وارد شوید");
+        }
+        Ok(claims)
+    }
+
+    pub fn extract_from_headers(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<SessionTokenClaims, (StatusCode, &'static str)> {
+        let auth_raw = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or((
+                StatusCode::UNAUTHORIZED,
+                "توکن احراز هویت (Authorization Bearer) ارسال نشده است",
+            ))?;
+        let token = auth_raw
+            .strip_prefix("Bearer ")
+            .or_else(|| auth_raw.strip_prefix("bearer "))
+            .ok_or((StatusCode::UNAUTHORIZED, "قالب هدر Authorization معتبر نیست"))?;
+        self.verify_token(token)
+            .map_err(|msg| (StatusCode::UNAUTHORIZED, msg))
+    }
+}
+
 /// Validates the ±30s anti-replay timestamp header (`X-PBank-Timestamp` in Unix seconds).
 pub fn verify_anti_replay_timestamp(headers: &HeaderMap) -> Result<i64, (StatusCode, &'static str)> {
     let raw = headers
@@ -122,6 +206,22 @@ mod tests {
         let rec = reg.issue_nonce().await;
         assert!(reg.consume_nonce(&rec.nonce).await.is_ok());
         assert!(reg.consume_nonce(&rec.nonce).await.is_err());
+    }
+
+    #[test]
+    fn signs_and_verifies_bearer_session_tokens() {
+        let signer = SessionTokenSigner::new(b"test-session-secret-32b-kabul-af".to_vec());
+        let claims = SessionTokenClaims {
+            session_id: Uuid::now_v7(),
+            user_id: Uuid::now_v7(),
+            tb_account_id: 10_001,
+            exp_unix: Utc::now().timestamp() + 3600,
+        };
+        let token = signer.sign_token(&claims);
+        assert_eq!(signer.verify_token(&token).unwrap(), claims);
+
+        let tampered = format!("{token}00");
+        assert!(signer.verify_token(&tampered).is_err());
     }
 
     #[test]

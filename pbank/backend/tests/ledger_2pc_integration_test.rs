@@ -127,3 +127,25 @@ async fn settles_rewards_claim_and_breshna_zero_fee_platinum_on_tigerbeetle() {
         445_000 // 4,450 AFN
     );
 }
+
+#[test]
+fn verifies_session_tokens_and_kms_aes256_gcm_in_integration() {
+    use chrono::Utc;
+    use pbank_core_backend::platform::auth_middleware::{SessionTokenClaims, SessionTokenSigner};
+    use pbank_core_backend::platform::device_crypto::{open_pii_envelope, seal_pii_envelope};
+
+    let signer = SessionTokenSigner::new(b"integration-hmac-key-32-bytes-af".to_vec());
+    let claims = SessionTokenClaims {
+        session_id: Uuid::now_v7(),
+        user_id: Uuid::now_v7(),
+        tb_account_id: 10_001,
+        exp_unix: Utc::now().timestamp() + 600,
+    };
+    let tok = signer.sign_token(&claims);
+    assert_eq!(signer.verify_token(&tok).unwrap(), claims);
+
+    let kek = [0x77u8; 32];
+    let sealed = seal_pii_envelope(&kek, [0x11u8; 12], b"aad:10001", b"+93799123456").unwrap();
+    let plain = open_pii_envelope(&kek, b"aad:10001", &sealed).unwrap();
+    assert_eq!(plain, b"+93799123456");
+}

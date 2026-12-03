@@ -11,6 +11,9 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
 import android.view.WindowManager
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import com.google.android.play.core.integrity.IntegrityManagerFactory
 import com.google.android.play.core.integrity.IntegrityTokenRequest
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -25,7 +28,8 @@ import java.security.spec.ECGenParameterSpec
 /**
  * PBank Native Android Security Host:
  * - Dynamic FLAG_SECURE screenshot/screen-recording shield on PIN, Card PAN/CVV & e-Tazkira screens
- * - Android Keystore StrongBox HSM (TEE fallback) EC P-256 hardware transaction signing
+ * - Android Keystore StrongBox HSM (TEE fallback) EC P-256 hardware key generation, SPKI export & signing
+ * - AndroidX BiometricPrompt Class-3 step-up authentication gate
  * - Google Play Integrity API server-nonce attestation
  * - APK signing certificate SHA-256 tamper verification
  * - Native Android VibrationEffect tactile haptics
@@ -51,6 +55,29 @@ class MainActivity : FlutterFragmentActivity() {
                             } else {
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                             }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                try {
+                                    window.setHideOverlayWindows(enabled)
+                                } catch (_: SecurityException) {
+                                    // Graceful fallback on ROMs restricting third-party overlay flag
+                                }
+                            }
+                        }
+                        result.success(true)
+                    }
+
+                    "setHighRefreshRate120Hz" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        runOnUiThread {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && enabled) {
+                                val modes = display?.supportedModes
+                                val highest = modes?.maxByOrNull { it.refreshRate }
+                                if (highest != null) {
+                                    val lp = window.attributes
+                                    lp.preferredDisplayModeId = highest.modeId
+                                    window.attributes = lp
+                                }
+                            }
                         }
                         result.success(true)
                     }
@@ -58,10 +85,32 @@ class MainActivity : FlutterFragmentActivity() {
                     "ensureHardwareSigningKey" -> {
                         try {
                             val isStrongBox = ensureHardwareEcKey()
-                            result.success(mapOf("ready" to true, "strongBoxBacked" to isStrongBox))
+                            val pubSpkiB64 = exportHardwarePublicKeySpkiBase64()
+                            result.success(
+                                mapOf(
+                                    "ready" to true,
+                                    "strongBoxBacked" to isStrongBox,
+                                    "publicKeySpkiBase64" to pubSpkiB64
+                                )
+                            )
                         } catch (e: Exception) {
                             result.error("KEYSTORE_ERROR", e.message, null)
                         }
+                    }
+
+                    "getHardwarePublicKeySpkiBase64" -> {
+                        try {
+                            ensureHardwareEcKey()
+                            result.success(exportHardwarePublicKeySpkiBase64())
+                        } catch (e: Exception) {
+                            result.error("KEYSTORE_PUBKEY_ERROR", e.message, null)
+                        }
+                    }
+
+                    "authenticateBiometric" -> {
+                        val reason = call.argument<String>("reason")
+                            ?: "برای تأیید تراکنش مالی اثر انگشت خود را ثبت کنید"
+                        promptClass3Biometric(reason, result)
                     }
 
                     "signTransactionPayload" -> {
@@ -71,6 +120,7 @@ class MainActivity : FlutterFragmentActivity() {
                             return@setMethodCallHandler
                         }
                         try {
+                            ensureHardwareEcKey()
                             val sigB64 = signWithHardwareKey(payload)
                             result.success(sigB64)
                         } catch (e: Exception) {
@@ -108,6 +158,41 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 
+    private fun promptClass3Biometric(reasonDari: String, result: MethodChannel.Result) {
+        val bioManager = BiometricManager.from(this)
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (bioManager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            result.error("BIOMETRIC_UNAVAILABLE", "سنسور اثر انگشت یا قفل دستگاه فعال نیست", null)
+            return
+        }
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
+                    result.success(true)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    result.success(false)
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Keep prompt open for retry
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("تأیید امنیتی پی‌بانک")
+            .setSubtitle(reasonDari)
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
     private fun ensureHardwareEcKey(): Boolean {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         if (ks.containsAlias(SIGNING_KEY_ALIAS)) {
@@ -139,6 +224,13 @@ class MainActivity : FlutterFragmentActivity() {
             kpg.generateKeyPair()
             false
         }
+    }
+
+    private fun exportHardwarePublicKeySpkiBase64(): String {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val spkiDer = ks.getCertificate(SIGNING_KEY_ALIAS)?.publicKey?.encoded
+            ?: throw IllegalStateException("Hardware public key certificate missing")
+        return Base64.encodeToString(spkiDer, Base64.NO_WRAP)
     }
 
     private fun signWithHardwareKey(payload: ByteArray): String {
@@ -177,9 +269,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val effect = when (style) {
-                "heavy" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-                "double" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
-                "tick" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                "heavy", "success" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                "double", "error" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
+                "tick", "selection" -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
                 else -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
             }
             vibrator.vibrate(effect)

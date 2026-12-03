@@ -22,6 +22,12 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDirs("src/main/jniLibs")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -33,6 +39,9 @@ android {
 
     buildTypes {
         release {
+            // Signing with debug keys by default so `flutter build apk --release` installs directly for mobile testing
+            // Replace with production upload keystore (`key.properties`) for Google Play release
+            signingConfig = signingConfigs.getByName("debug")
             // Binary hardening: R8 Full Mode + resource shrinking + native symbol stripping
             isMinifyEnabled = true
             isShrinkResources = true
@@ -45,8 +54,36 @@ android {
     }
 }
 
+val buildRustNativeCore by tasks.registering(Exec::class) {
+    description = "Compiles Rust pbank_native_core to arm64-v8a libpbank_native_core.so via cargo-ndk"
+    workingDir = file("../../../native_core")
+    val jniOutDir = file("src/main/jniLibs")
+    val prebuiltSo = file("src/main/jniLibs/arm64-v8a/libpbank_native_core.so")
+    onlyIf {
+        val hasCargo = System.getenv("PATH")?.split(File.pathSeparator)?.any { dir ->
+            File(dir, "cargo").exists() || File(dir, "cargo.exe").exists()
+        } == true
+        hasCargo && !prebuiltSo.exists()
+    }
+    commandLine(
+        "cargo",
+        "ndk",
+        "-t",
+        "arm64-v8a",
+        "-o",
+        jniOutDir.absolutePath,
+        "build",
+        "--release"
+    )
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(buildRustNativeCore)
+}
+
 dependencies {
     implementation("com.google.android.play:integrity:1.4.0")
-    implementation("androidx.biometric:biometric:1.2.0-alpha05")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.security:security-crypto:1.0.0")
 }

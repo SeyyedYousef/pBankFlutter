@@ -1,10 +1,10 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app/router/app_shell.dart';
 import 'app/theme/pbank_theme.dart';
-import 'shared/lifecycle/app_lifecycle_lock_observer.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,7 +12,12 @@ void main() {
 }
 
 class PBankApplication extends StatefulWidget {
-  const PBankApplication({super.key});
+  const PBankApplication({
+    super.key,
+    this.requireInitialOnboarding = false,
+  });
+
+  final bool requireInitialOnboarding;
 
   @override
   State<PBankApplication> createState() => _PBankApplicationState();
@@ -41,27 +46,75 @@ class _PBankApplicationState extends State<PBankApplication> {
       ],
       theme: PBankTheme.build(_activeMode),
       builder: (BuildContext context, Widget? child) {
-        // Clamp text scale factor between [0.95, 1.25] so extreme OS accessibility font scaling
-        // never clips or overflows 44px tabular AFN hero numbers on 360dp devices.
         final media = MediaQuery.of(context);
         final clampedScaler = media.textScaler.clamp(
           minScaleFactor: 0.95,
           maxScaleFactor: 1.25,
         );
+        final appContent = Directionality(
+          textDirection: TextDirection.rtl,
+          child: child ?? const SizedBox.shrink(),
+        );
+
+        // On wide desktop browser windows, render inside an exact 412px mobile viewport bezel;
+        // on real smartphones (Wi-Fi / native APK / IPA), render 100% full-bleed edge-to-edge.
+        if (kIsWeb && media.size.width > 520) {
+          const frameWidth = 412.0;
+          final maxAvailHeight = media.size.height - 20.0;
+          final frameHeight = maxAvailHeight < 560.0
+              ? maxAvailHeight.clamp(360.0, 560.0)
+              : maxAvailHeight.clamp(560.0, 900.0);
+          final phoneMedia = media.copyWith(
+            size: Size(frameWidth, frameHeight),
+            textScaler: clampedScaler,
+          );
+          return ColoredBox(
+            color: const Color(0xFF0B0D0C),
+            child: Center(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(34),
+                  border: Border.all(
+                    color: const Color(0xFF262C29),
+                    width: 2,
+                  ),
+                  boxShadow: const <BoxShadow>[
+                    BoxShadow(
+                      color: Color(0x99000000),
+                      blurRadius: 40,
+                      offset: Offset(0, 18),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(32),
+                    child: SizedBox(
+                      width: frameWidth,
+                      height: frameHeight,
+                      child: MediaQuery(
+                        data: phoneMedia,
+                        child: appContent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
         return MediaQuery(
           data: media.copyWith(textScaler: clampedScaler),
-          child: Directionality(
-            textDirection: TextDirection.rtl,
-            child: AppLifecycleLockObserver(
-              child: child ?? const SizedBox.shrink(),
-            ),
-          ),
+          child: appContent,
         );
       },
       home: PBankAppShell(
         selectedThemeIndex: _themeIndex,
         onSelectThemeIndex: (int idx) => setState(() => _themeIndex = idx),
         showInitialSplash: true,
+        requireInitialOnboarding: widget.requireInitialOnboarding,
       ),
     );
   }

@@ -100,9 +100,9 @@ mod tests {
 
     #[test]
     fn validates_afpay_9704_luhn_and_factory_color() {
-        // 9704 1000 0000 0009 -> valid Luhn, batch 10 -> PistachioGlow
-        let (last4, color) = validate_and_detect_white_card("9704 1000 0000 0009").unwrap();
-        assert_eq!(last4, "0009");
+        // 9704 1000 0000 0008 -> valid Luhn (sum=30), batch 10 -> PistachioGlow
+        let (last4, color) = validate_and_detect_white_card("9704 1000 0000 0008").unwrap();
+        assert_eq!(last4, "0008");
         assert_eq!(color, WhiteCardColor::PistachioGlow);
     }
 
