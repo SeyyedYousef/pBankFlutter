@@ -38,6 +38,51 @@ class PBankVaultHeroSvg extends StatelessWidget {
   }
 }
 
+/// Official PBank Brand App Icon (`آیکون رسمی برنامه پی‌بانک`) in 4 custom launcher finishes.
+/// Matches the signature `PBankVaultHeroSvg` geometric P crest + Khorasan node dot.
+class PBankBrandAppIconSvg extends StatelessWidget {
+  const PBankBrandAppIconSvg({
+    super.key,
+    required this.variantId,
+    this.size = 48,
+  });
+
+  final String variantId;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final (
+      String bgStart,
+      String bgEnd,
+      String rimColor,
+      String glyphColor,
+      String dotColor,
+    ) = switch (variantId) {
+      'obsidian' => ('#141916', '#070908', '#A3E063', '#F4F7F4', '#A3E063'),
+      'crystal' => ('#FFFFFF', '#E9F2E6', '#1B4D24', '#0E2412', '#52A822'),
+      'gold' => ('#1C1912', '#0D0B07', '#FACC15', '#FEF08A', '#F59E0B'),
+      _ => ('#A8E66B', '#7BC93B', '#0E2412', '#0B1F0E', '#0B1F0E'),
+    };
+
+    final svg = '''
+<svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="pbAppIconBg_$variantId" x1="12" y1="10" x2="108" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="$bgStart" />
+      <stop offset="100%" stop-color="$bgEnd" />
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="108" height="108" rx="30" fill="url(#pbAppIconBg_$variantId)" stroke="$rimColor" stroke-opacity="0.38" stroke-width="2" />
+  <rect x="15" y="15" width="90" height="90" rx="22" fill="none" stroke="$glyphColor" stroke-opacity="0.14" stroke-width="1.2" />
+  <path d="M41 34H62C72.4934 34 81 42.5066 81 53C81 63.4934 72.4934 72 62 72H52V88H41V34ZM52 44V62H62C66.9706 62 71 57.9706 71 53C71 48.0294 66.9706 44 62 44H52Z" fill="$glyphColor" />
+  <circle cx="86" cy="34" r="6.5" fill="$dotColor" />
+</svg>
+''';
+    return SvgPicture.string(svg, width: size, height: size);
+  }
+}
+
 class TelegramVerifiedBadgeSvg extends StatelessWidget {
   const TelegramVerifiedBadgeSvg({super.key, this.size = 16});
 
@@ -71,9 +116,12 @@ class ScannerViewfinderIconSvg extends StatelessWidget {
     final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     final svg = '''
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M4 8V6.2C4 4.985 4.985 4 6.2 4H8M16 4H17.8C19.015 4 20 4.985 20 6.2V8M20 16V17.8C20 19.015 19.015 20 17.8 20H16M8 20H6.2C4.985 20 4 19.015 4 17.8V16" stroke="$hex" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-  <rect x="6.5" y="8.5" width="11" height="7" rx="2" fill="$hex" fill-opacity="0.12" />
-  <path d="M6.5 12H17.5" stroke="#215928" stroke-width="2" stroke-linecap="round" />
+  <path d="M4 8.2V6.4C4 5.07452 5.07452 4 6.4 4H8.2M15.8 4H17.6C18.9255 4 20 5.07452 20 6.4V8.2M20 15.8V17.6C20 18.9255 18.9255 20 17.6 20H15.8M8.2 20H6.4C5.07452 20 4 18.9255 4 17.6V15.8" stroke="$hex" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="7.5" y="7.5" width="3.6" height="3.6" rx="1" stroke="$hex" stroke-width="1.5" />
+  <rect x="12.9" y="7.5" width="3.6" height="3.6" rx="1" stroke="$hex" stroke-width="1.5" />
+  <rect x="7.5" y="12.9" width="3.6" height="3.6" rx="1" stroke="$hex" stroke-width="1.5" />
+  <circle cx="14.7" cy="14.7" r="1.5" fill="#215928" />
+  <path d="M5.5 12H18.5" stroke="#7ECB3C" stroke-width="1.6" stroke-linecap="round" />
 </svg>
 ''';
     return SvgPicture.string(svg, width: size, height: size);
@@ -96,12 +144,12 @@ class BalancePrivacyEyeIconSvg extends StatelessWidget {
   Widget build(BuildContext context) {
     final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     final slash = hidden
-        ? '<path d="M4.2 4.2L19.8 19.8" stroke="$hex" stroke-width="2" stroke-linecap="round" />'
+        ? '<path d="M4.5 4.5L19.5 19.5" stroke="$hex" stroke-width="1.85" stroke-linecap="round" />'
         : '';
     final svg = '''
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M2.5 12C4.3 7.6 7.8 5.2 12 5.2C16.2 5.2 19.7 7.6 21.5 12C19.7 16.4 16.2 18.8 12 18.8C7.8 18.8 4.3 16.4 2.5 12Z" fill="$hex" fill-opacity="0.08" stroke="$hex" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="12" cy="12" r="3" fill="#A3E063" fill-opacity="0.35" stroke="$hex" stroke-width="1.85" />
+  <path d="M2.8 12C4.5 7.8 7.9 5.5 12 5.5C16.1 5.5 19.5 7.8 21.2 12C19.5 16.2 16.1 18.5 12 18.5C7.9 18.5 4.5 16.2 2.8 12Z" stroke="$hex" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="12" cy="12" r="2.8" fill="#A3E063" fill-opacity="0.28" stroke="$hex" stroke-width="1.75" />
   $slash
 </svg>
 ''';
@@ -120,8 +168,8 @@ class RefTransferCircleIconSvg extends StatelessWidget {
     final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     final svg = '''
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M19.5 12C19.5 16.1421 16.1421 19.5 12 19.5C7.85786 19.5 4.5 16.1421 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5" stroke="$hex" stroke-width="1.8" stroke-linecap="round" />
-  <path d="M13 11L19.5 4.5M19.5 4.5H15M19.5 4.5V9" stroke="$hex" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M19.2 12.6C18.9 16.3 15.8 19.2 12 19.2C8.02 19.2 4.8 15.98 4.8 12C4.8 8.2 7.7 5.1 11.4 4.8" stroke="$hex" stroke-width="1.85" stroke-linecap="round" />
+  <path d="M12.5 11.5L19.2 4.8M19.2 4.8H14.6M19.2 4.8V9.4" stroke="$hex" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
 ''';
     return SvgPicture.string(svg, width: size, height: size);
@@ -139,8 +187,8 @@ class RefRequestCircleIconSvg extends StatelessWidget {
     final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     final svg = '''
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M19.5 12C19.5 16.1421 16.1421 19.5 12 19.5C7.85786 19.5 4.5 16.1421 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5" stroke="$hex" stroke-width="1.8" stroke-linecap="round" />
-  <path d="M19.5 4.5L13 11M13 11H17.5M13 11V6.5" stroke="$hex" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M19.2 12.6C18.9 16.3 15.8 19.2 12 19.2C8.02 19.2 4.8 15.98 4.8 12C4.8 8.2 7.7 5.1 11.4 4.8" stroke="$hex" stroke-width="1.85" stroke-linecap="round" />
+  <path d="M19.2 4.8L12.5 11.5M12.5 11.5H17.1M12.5 11.5V6.9" stroke="$hex" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
 ''';
     return SvgPicture.string(svg, width: size, height: size);
@@ -155,15 +203,25 @@ class RefGetPlanCrownBadgeSvg extends StatelessWidget {
   static const String _svg = '''
 <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="premPlatinum" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2A312C" />
-      <stop offset="100%" stop-color="#111512" />
+    <linearGradient id="premVaultRing" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A8E66B" stop-opacity="0.65" />
+      <stop offset="50%" stop-color="#FDE047" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#A3E063" stop-opacity="0.15" />
+    </linearGradient>
+    <linearGradient id="premCoreGrad" x1="12" y1="10" x2="36" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#262E29" />
+      <stop offset="100%" stop-color="#111613" />
+    </linearGradient>
+    <linearGradient id="premStarGold" x1="16" y1="14" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D9F99D" />
+      <stop offset="55%" stop-color="#A3E063" />
+      <stop offset="100%" stop-color="#84CC16" />
     </linearGradient>
   </defs>
-  <circle cx="24" cy="24" r="22.5" fill="url(#premPlatinum)" stroke="#A3E063" stroke-opacity="0.45" stroke-width="1.2" />
-  <circle cx="24" cy="24" r="13.5" fill="#A3E063" />
-  <path d="M18.2 26.8L19.5 20.8L22.4 23.1L24 19.3L25.6 23.1L28.5 20.8L29.8 26.8H18.2Z" fill="#0E2412" />
-  <rect x="19" y="27.8" width="10" height="1.5" rx="0.75" fill="#0E2412" />
+  <circle cx="24" cy="24" r="22" fill="url(#premCoreGrad)" stroke="url(#premVaultRing)" stroke-width="1.25" />
+  <circle cx="24" cy="24" r="17.5" stroke="#A8E66B" stroke-opacity="0.18" stroke-width="0.85" stroke-dasharray="2 2" />
+  <path d="M24 12.5L26.9 19.6L34.5 20.2L28.7 25.1L30.5 32.5L24 28.5L17.5 32.5L19.3 25.1L13.5 20.2L21.1 19.6L24 12.5Z" fill="url(#premStarGold)" />
+  <circle cx="24" cy="23.2" r="2.2" fill="#0E2412" />
 </svg>
 ''';
 
@@ -184,11 +242,11 @@ class SupportHeadsetIconSvg extends StatelessWidget {
     final hex = '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
     final svg = '''
 <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <path d="M4.5 12.5V11.5C4.5 7.358 7.858 4 12 4C16.142 4 19.5 7.358 19.5 11.5V12.5" stroke="$hex" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-  <rect x="3.2" y="11.2" width="3.6" height="6" rx="1.8" fill="#A3E063" fill-opacity="0.32" stroke="$hex" stroke-width="1.8" />
-  <rect x="17.2" y="11.2" width="3.6" height="6" rx="1.8" fill="#A3E063" fill-opacity="0.32" stroke="$hex" stroke-width="1.8" />
-  <path d="M19.2 17.2C18.8 19.4 17 20.8 14.6 20.8H13" stroke="$hex" stroke-width="1.85" stroke-linecap="round" />
-  <rect x="10.2" y="19.6" width="3.2" height="2.2" rx="1.1" fill="#215928" />
+  <path d="M4.8 13V11.6C4.8 7.62 8.02 4.4 12 4.4C15.98 4.4 19.2 7.62 19.2 11.6V13" stroke="$hex" stroke-width="1.8" stroke-linecap="round" />
+  <rect x="3.5" y="11.5" width="3.2" height="5.4" rx="1.6" fill="#A3E063" fill-opacity="0.24" stroke="$hex" stroke-width="1.7" />
+  <rect x="17.3" y="11.5" width="3.2" height="5.4" rx="1.6" fill="#A3E063" fill-opacity="0.24" stroke="$hex" stroke-width="1.7" />
+  <path d="M18.8 16.9C18.3 18.9 16.6 20.1 14.3 20.1H12.2" stroke="$hex" stroke-width="1.75" stroke-linecap="round" />
+  <circle cx="11.5" cy="20.1" r="1.2" fill="#215928" />
 </svg>
 ''';
     return SvgPicture.string(svg, width: size, height: size);
@@ -342,7 +400,7 @@ class UserAvatarRender extends StatelessWidget {
           style: TextStyle(
             fontFamily: 'Vazirmatn',
             fontSize: fontSize,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w700,
             color: const Color(0xFFA3E063),
             height: 1.0,
           ),
@@ -413,8 +471,90 @@ class RefContactCharacterAvatar extends StatelessWidget {
   }
 }
 
-/// 1:1 `PremiumAvatarAura` from `src/components/PremiumAvatarAura.tsx`.
-class PremiumAvatarAura extends StatelessWidget {
+/// Shared visual palette for all 4 PBank Premium luxury receipt themes
+/// (`gold`, `emerald`, `lapis`, `obsidian`). Ensures 100% consistency across
+/// Send Receipt, Transaction History Receipt (including non-premium recipients!),
+/// Branded VIP QR Card, and Premium Live Preview.
+class PremiumReceiptThemeVisuals {
+  const PremiumReceiptThemeVisuals({
+    required this.id,
+    required this.gradient,
+    required this.accentColor,
+    required this.secondaryAccentColor,
+    required this.borderColor,
+    required this.badgeFillColor,
+    required this.surfaceTintColor,
+  });
+
+  final String id;
+  final LinearGradient gradient;
+  final Color accentColor;
+  final Color secondaryAccentColor;
+  final Color borderColor;
+  final Color badgeFillColor;
+  final Color surfaceTintColor;
+
+  static PremiumReceiptThemeVisuals of(String themeId) {
+    return switch (themeId) {
+      'emerald' => const PremiumReceiptThemeVisuals(
+          id: 'emerald',
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[Color(0xFF0B1F16), Color(0xFF102A1E), Color(0xFF0A1610)],
+          ),
+          accentColor: Color(0xFF6EE7B7),
+          secondaryAccentColor: Color(0xFFA6EE76),
+          borderColor: Color(0x7334D399),
+          badgeFillColor: Color(0x2610B981),
+          surfaceTintColor: Color(0xFF0D2018),
+        ),
+      'lapis' || 'telegram_blue' => const PremiumReceiptThemeVisuals(
+          id: 'lapis',
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[Color(0xFF0C182E), Color(0xFF112340), Color(0xFF0A1220)],
+          ),
+          accentColor: Color(0xFF7DD3FC),
+          secondaryAccentColor: Color(0xFF93C5FD),
+          borderColor: Color(0x7338BDF8),
+          badgeFillColor: Color(0x260EA5E9),
+          surfaceTintColor: Color(0xFF0E1B33),
+        ),
+      'obsidian' => const PremiumReceiptThemeVisuals(
+          id: 'obsidian',
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[Color(0xFF131915), Color(0xFF19221C), Color(0xFF0E1310)],
+          ),
+          accentColor: Color(0xFFA6EE76),
+          secondaryAccentColor: Color(0xFFD8F7BF),
+          borderColor: Color(0x66A6EE76),
+          badgeFillColor: Color(0x24A6EE76),
+          surfaceTintColor: Color(0xFF121814),
+        ),
+      _ => const PremiumReceiptThemeVisuals(
+          id: 'gold',
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: <Color>[Color(0xFF1D180E), Color(0xFF15120B), Color(0xFF0F120E)],
+          ),
+          accentColor: Color(0xFFFDE047),
+          secondaryAccentColor: Color(0xFFA8E66B),
+          borderColor: Color(0x7AF59E0B),
+          badgeFillColor: Color(0x26F59E0B),
+          surfaceTintColor: Color(0xFF15130D),
+        ),
+    };
+  }
+}
+
+/// Living Metallic `PremiumAvatarAura` — calm 6-second rotating light sweep
+/// across 4 curated Afghan-luxury palettes (`gold`, `emerald`, `lapis`, `obsidian`).
+class PremiumAvatarAura extends StatefulWidget {
   const PremiumAvatarAura({
     super.key,
     required this.isPremium,
@@ -437,13 +577,51 @@ class PremiumAvatarAura extends StatelessWidget {
   final Widget child;
 
   @override
+  State<PremiumAvatarAura> createState() => _PremiumAvatarAuraState();
+}
+
+class _PremiumAvatarAuraState extends State<PremiumAvatarAura>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _sweepCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 5600),
+  );
+
+  bool get _isWidgetTest =>
+      WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isPremium && !_isWidgetTest) {
+      _sweepCtrl.repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PremiumAvatarAura oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPremium && !_isWidgetTest && !_sweepCtrl.isAnimating) {
+      _sweepCtrl.repeat();
+    } else if (!widget.isPremium && _sweepCtrl.isAnimating) {
+      _sweepCtrl.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sweepCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!isPremium) {
+    if (!widget.isPremium) {
       return Stack(
         clipBehavior: Clip.none,
         children: <Widget>[
-          child,
-          if (showOnlineDot && isOnline)
+          widget.child,
+          if (widget.showOnlineDot && widget.isOnline)
             Positioned(
               right: 0,
               bottom: 0,
@@ -453,7 +631,7 @@ class PremiumAvatarAura extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: const Color(0xFF19B35B),
                   shape: BoxShape.circle,
-                  border: Border.all(color: cutoutBackgroundColor, width: 2),
+                  border: Border.all(color: widget.cutoutBackgroundColor, width: 2),
                 ),
               ),
             ),
@@ -461,68 +639,89 @@ class PremiumAvatarAura extends StatelessWidget {
       );
     }
 
-    final (colors, glowColor) = switch (auraColorId) {
-      'telegram_blue' => (
+    final (colors, glowColor) = switch (widget.auraColorId) {
+      'lapis' || 'telegram_blue' => (
           const <Color>[
             Color(0xFF0EA5E9),
-            Color(0xFF38BDF8),
-            Color(0xFF6366F1),
+            Color(0xFF7DD3FC),
+            Color(0xFF3B82F6),
             Color(0xFF38BDF8),
             Color(0xFF0EA5E9),
           ],
-          const Color(0x610EA5E9),
+          const Color(0x5238BDF8),
         ),
       'emerald' => (
           const <Color>[
-            Color(0xFF215928),
-            Color(0xFFA3E063),
+            Color(0xFF15803D),
+            Color(0xFF6EE7B7),
             Color(0xFF10B981),
-            Color(0xFFA8E66B),
-            Color(0xFF215928),
+            Color(0xFFA6EE76),
+            Color(0xFF15803D),
           ],
-          const Color(0x6BA3E063),
+          const Color(0x5710B981),
+        ),
+      'obsidian' => (
+          const <Color>[
+            Color(0xFF334137),
+            Color(0xFFA6EE76),
+            Color(0xFFE2EBE4),
+            Color(0xFF5CCB5E),
+            Color(0xFF334137),
+          ],
+          const Color(0x4DA6EE76),
         ),
       _ => (
           const <Color>[
-            Color(0xFFF59E0B),
-            Color(0xFFFDE047),
-            Color(0xFF38BDF8),
+            Color(0xFFD97706),
             Color(0xFFFDE047),
             Color(0xFFF59E0B),
+            Color(0xFFFEF08A),
+            Color(0xFFD97706),
           ],
-          const Color(0x61F59E0B),
+          const Color(0x59F59E0B),
         ),
     };
 
-    final ringPad = sizePreset == 'lg' ? 2.5 : 2.0;
-    final badgeSize = sizePreset == 'sm'
+    final ringPad = widget.sizePreset == 'lg' ? 2.6 : 2.1;
+    final badgeSize = widget.sizePreset == 'sm'
         ? 14.0
-        : sizePreset == 'lg'
+        : widget.sizePreset == 'lg'
             ? 18.0
             : 16.0;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
-        Container(
-          padding: EdgeInsets.all(ringPad),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: SweepGradient(colors: colors),
-            boxShadow: <BoxShadow>[
-              BoxShadow(color: glowColor, blurRadius: 10, spreadRadius: 1),
-            ],
-          ),
+        AnimatedBuilder(
+          animation: _sweepCtrl,
+          builder: (_, Widget? innerChild) {
+            final angle = reduceMotion ? 0.0 : _sweepCtrl.value * 6.283185307179586;
+            return Container(
+              padding: EdgeInsets.all(ringPad),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: SweepGradient(
+                  colors: colors,
+                  transform: GradientRotation(angle),
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(color: glowColor, blurRadius: 11, spreadRadius: 0.6),
+                ],
+              ),
+              child: innerChild,
+            );
+          },
           child: Container(
             padding: const EdgeInsets.all(1.5),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: cutoutBackgroundColor,
+              color: widget.cutoutBackgroundColor,
             ),
-            child: child,
+            child: widget.child,
           ),
         ),
-        if (showCornerBlueTick)
+        if (widget.showCornerBlueTick)
           Positioned(
             left: -2,
             bottom: -2,
@@ -532,12 +731,12 @@ class PremiumAvatarAura extends StatelessWidget {
               padding: const EdgeInsets.all(1),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: cutoutBackgroundColor,
+                color: widget.cutoutBackgroundColor,
               ),
               child: TelegramVerifiedBadgeSvg(size: badgeSize - 2),
             ),
           ),
-        if (showOnlineDot && isOnline)
+        if (widget.showOnlineDot && widget.isOnline)
           Positioned(
             right: 0,
             bottom: 0,
@@ -547,7 +746,7 @@ class PremiumAvatarAura extends StatelessWidget {
               decoration: BoxDecoration(
                 color: const Color(0xFF19B35B),
                 shape: BoxShape.circle,
-                border: Border.all(color: cutoutBackgroundColor, width: 2),
+                border: Border.all(color: widget.cutoutBackgroundColor, width: 2),
               ),
             ),
           ),
@@ -557,8 +756,9 @@ class PremiumAvatarAura extends StatelessWidget {
 }
 
 /// Museum-grade Da Afghanistan Bank Banknote Intaglio & Guilloché Vector Engraving
-/// (`حکاکی خطی اسکناس افغانی — طاق بُست هلمند و طاق ظفر پغمان همراه با موج‌های امنیتی گیوشه`)
-/// rendered subtly behind the Home `موجودی کل` and `پرداخت / ارسال` & `دریافت پول` hero zone.
+/// (`حکاکی اسکناس افغانی — طاق بُست هلمند، منار مصلای هرات و گنبد تیموری همراه با گیوشه بانکی`)
+/// Uses luminance-to-alpha matrix extraction so the pure white plate disappears 100% into
+/// both Platinum Daylight porcelain and Obsidian Dark / True AMOLED canvases with zero rectangular seam.
 class AfghanBanknoteLandmarkEngraving extends StatelessWidget {
   const AfghanBanknoteLandmarkEngraving({
     super.key,
@@ -571,258 +771,151 @@ class AfghanBanknoteLandmarkEngraving extends StatelessWidget {
   final Color inkColor;
   final Color accentColor;
 
+  // Luminance-to-alpha intaglio plate extraction:
+  // Any near-white pixel (L >= 238) maps to alpha = 0 (100% transparent),
+  // while fine engraved burin ink lines map to crisp architectural banknote sage-emerald (Light)
+  // or luminous pistachio-silver foil (Dark).
+  static const List<double> _lightIntaglioMatrix = <double>[
+    0, 0, 0, 0, 23,
+    0, 0, 0, 0, 68,
+    0, 0, 0, 0, 36,
+    -0.44, -0.84, -0.18, 0, 342,
+  ];
+
+  static const List<double> _darkFoilMatrix = <double>[
+    0, 0, 0, 0, 166,
+    0, 0, 0, 0, 238,
+    0, 0, 0, 0, 118,
+    -0.44, -0.84, -0.18, 0, 342,
+  ];
+
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: RepaintBoundary(
-        child: ShaderMask(
-          shaderCallback: (Rect bounds) {
-            return const RadialGradient(
-              center: Alignment(-0.15, 0.05),
-              radius: 1.05,
-              colors: <Color>[
-                Colors.white,
-                Color(0xD9FFFFFF),
-                Color(0x00FFFFFF),
-              ],
-              stops: <double>[0.0, 0.72, 1.0],
-            ).createShader(bounds);
-          },
-          blendMode: BlendMode.dstIn,
-          child: CustomPaint(
-            painter: _AfghanBanknoteLandmarkPainter(
-              isDark: isDark,
-              inkColor: inkColor,
-              accentColor: accentColor,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // Layer 1: Da Afghanistan Bank Monument Intaglio Plate (100% UI-Choreographed 430:392 Frame)
+            // Upper Showcase Terrace (y = 13%..48%): Hindu Kush, Citadel of Herat, Herat Minarets, Bost Arch,
+            // Minaret of Jam, Ghazni Minaret, Blue Mosque of Mazar-i-Sharif, and Darul Aman Palace sitting
+            // directly above the action buttons; Lower Plaza & Khorasan Girih Frieze (y = 48%..100%) reaching the bottom edge.
+            ShaderMask(
+              shaderCallback: (Rect bounds) {
+                return const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    Color(0x00FFFFFF),
+                    Color(0x40FFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFFFF),
+                    Color(0xF5FFFFFF),
+                    Color(0x38FFFFFF),
+                  ],
+                  stops: <double>[0.0, 0.06, 0.13, 0.88, 0.97, 1.0],
+                ).createShader(bounds);
+              },
+              blendMode: BlendMode.dstIn,
+              child: ShaderMask(
+                shaderCallback: (Rect bounds) {
+                  // Generous soft clearing behind "موجودی کل" and "۰ افغانی" so the balance & currency label stand out with crystal clarity
+                  return const RadialGradient(
+                    center: Alignment(0.55, -0.30),
+                    radius: 0.56,
+                    colors: <Color>[
+                      Color(0x14FFFFFF),
+                      Color(0x55FFFFFF),
+                      Color(0xFFFFFFFF),
+                    ],
+                    stops: <double>[0.0, 0.52, 1.0],
+                  ).createShader(bounds);
+                },
+                blendMode: BlendMode.dstIn,
+                child: Opacity(
+                  opacity: isDark ? 0.22 : 0.24,
+                  child: ColorFiltered(
+                    colorFilter: ColorFilter.matrix(
+                      isDark ? _darkFoilMatrix : _lightIntaglioMatrix,
+                    ),
+                    child: Image.asset(
+                      'assets/images/afghan_banknote_engraving.jpg',
+                      fit: BoxFit.fill,
+                      alignment: Alignment.topCenter,
+                      filterQuality: FilterQuality.high,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            child: const SizedBox.expand(),
-          ),
+
+            // Layer 2: Precision Mathematical Vector Banknote Lathe Guilloché Ribbon along the lower horizon (y = 0.85..0.97)
+            CustomPaint(
+              painter: _AfghanBanknoteHorizonVectorPainter(
+                isDark: isDark,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _AfghanBanknoteLandmarkPainter extends CustomPainter {
-  const _AfghanBanknoteLandmarkPainter({
-    required this.isDark,
-    required this.inkColor,
-    required this.accentColor,
-  });
+class _AfghanBanknoteHorizonVectorPainter extends CustomPainter {
+  const _AfghanBanknoteHorizonVectorPainter({required this.isDark});
 
   final bool isDark;
-  final Color inkColor;
-  final Color accentColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
-    final baseAlpha = isDark ? 0.14 : 0.11;
-    final accentAlpha = isDark ? 0.19 : 0.15;
+    final baseColor = isDark ? const Color(0xFFA6EE76) : const Color(0xFF1A4B26);
+    final secondaryColor = isDark ? const Color(0xFF6BC037) : const Color(0xFF2B6E3A);
 
-    // 1. Flowing Multi-Harmonic Banknote Guilloché Ribbon Waves across the hero band
-    const waveCount = 13;
-    for (var i = 0; i < waveCount; i++) {
-      final t = i / (waveCount - 1);
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = (i == 6) ? 1.05 : 0.72
-        ..color = Color.lerp(
-          inkColor.withValues(alpha: baseAlpha * 0.72),
-          accentColor.withValues(alpha: accentAlpha * 0.90),
-          t,
-        )!;
+    final primaryWavePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.72
+      ..color = baseColor.withValues(alpha: isDark ? 0.18 : 0.15);
 
+    final fineWavePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.50
+      ..color = secondaryColor.withValues(alpha: isDark ? 0.12 : 0.10);
+
+    // Multi-Harmonic Banknote Rose-Engine Lathe Ribbon right above Recent Transactions (y = 0.84 .. 0.96)
+    const waveCount = 7;
+    const steps = 120;
+    for (var w = 0; w < waveCount; w++) {
       final path = Path();
-      final yCenter = size.height * (0.34 + (t - 0.5) * 0.52);
-      final phase = i * 0.29;
-      const steps = 64;
-      for (var s = 0; s <= steps; s++) {
-        final nx = s / steps;
-        final x = nx * size.width;
-        final primaryWave = math.sin(nx * math.pi * 2.35 + phase) * (15.0 + i * 0.85);
-        final secondaryWave = math.cos(nx * math.pi * 5.1 - phase * 1.4) * 5.5;
-        final y = yCenter + primaryWave + secondaryWave;
-        if (s == 0) {
+      final phase = w * 0.42;
+      final yNorm = 0.855 + (w * 0.014);
+      for (var i = 0; i <= steps; i++) {
+        final t = i / steps;
+        final x = t * size.width;
+        final env = math.sin(t * math.pi);
+        final dy = (math.sin(t * math.pi * 5.0 + phase) * 4.5 +
+                math.cos(t * math.pi * 11.0 - phase * 1.3) * 1.8) *
+            env;
+        final y = size.height * yNorm + dy;
+        if (i == 0) {
           path.moveTo(x, y);
         } else {
           path.lineTo(x, y);
         }
       }
-      canvas.drawPath(path, paint);
+      canvas.drawPath(path, w.isEven ? primaryWavePaint : fineWavePaint);
     }
-
-    // 2. Concentric 8-Pointed Herati Shamsa Guilloché Rosette Halo (Left-Center Focal Zone)
-    final archCx = size.width * 0.34;
-    final archBaseY = size.height * 0.87;
-    final archHeight = (size.height * 0.72).clamp(112.0, 178.0);
-    final archWidth = (archHeight * 0.86).clamp(96.0, 156.0);
-    final haloCy = archBaseY - archHeight * 0.56;
-
-    final rosettePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.75
-      ..color = accentColor.withValues(alpha: accentAlpha * 0.78);
-
-    for (var ring = 0; ring < 3; ring++) {
-      final rBase = archWidth * (0.44 + ring * 0.13);
-      final shamsa = Path();
-      const pts = 120;
-      for (var k = 0; k <= pts; k++) {
-        final theta = (k / pts) * math.pi * 2;
-        final r = rBase + math.cos(theta * 8 + ring * 0.4) * (4.5 - ring * 0.9);
-        final px = archCx + math.cos(theta) * r;
-        final py = haloCy + math.sin(theta) * r;
-        if (k == 0) {
-          shamsa.moveTo(px, py);
-        } else {
-          shamsa.lineTo(px, py);
-        }
-      }
-      canvas.drawPath(shamsa, rosettePaint);
-    }
-
-    // 3. Intaglio Engraving of Qala-e-Bost Grand Arch & Taq-e Zafar Monument (`طاق بُست و طاق ظفر`)
-    final monumentStroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..color = inkColor.withValues(alpha: isDark ? 0.22 : 0.17);
-
-    final fineHatchStroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.70
-      ..strokeCap = StrokeCap.round
-      ..color = accentColor.withValues(alpha: isDark ? 0.22 : 0.18);
-
-    final halfW = archWidth * 0.5;
-    final topY = archBaseY - archHeight;
-
-    // Stepped Monumental Plinth Base (3 banknote engraving steps)
-    canvas.drawLine(
-      Offset(archCx - halfW * 1.24, archBaseY),
-      Offset(archCx + halfW * 1.24, archBaseY),
-      monumentStroke,
-    );
-    canvas.drawLine(
-      Offset(archCx - halfW * 1.12, archBaseY - 4.5),
-      Offset(archCx + halfW * 1.12, archBaseY - 4.5),
-      fineHatchStroke,
-    );
-
-    // Outer Monumental Pishtaq Frame & Crown Cornice (Taq-e Zafar / Qala-e-Bost silhouette)
-    final outerRect = Rect.fromLTRB(
-      archCx - halfW,
-      topY + archHeight * 0.10,
-      archCx + halfW,
-      archBaseY - 4.5,
-    );
-    canvas.drawRect(outerRect, monumentStroke);
-
-    // Upper Crown Cornice & Stepped Merlons (کنگره‌های سنتی معماری افغانستان)
-    final corniceTop = topY + archHeight * 0.04;
-    canvas.drawRect(
-      Rect.fromLTRB(
-        archCx - halfW * 1.06,
-        corniceTop,
-        archCx + halfW * 1.06,
-        topY + archHeight * 0.10,
-      ),
-      monumentStroke,
-    );
-
-    // Central Crown Crest Arch
-    final crestPath = Path()
-      ..moveTo(archCx - halfW * 0.42, corniceTop)
-      ..quadraticBezierTo(archCx, topY - 4, archCx + halfW * 0.42, corniceTop);
-    canvas.drawPath(crestPath, monumentStroke);
-
-    // Inner Frame Border (Geometric Kufic Band)
-    final innerFrame = outerRect.deflate(6.5);
-    canvas.drawRect(innerRectClamp(innerFrame), fineHatchStroke);
-
-    // Pointed Ghaznavid/Ghurid Islamic Arch of Qala-e-Bost (3 nested pointed ribs!)
-    for (var rib = 0; rib < 3; rib++) {
-      final inset = rib * 5.2;
-      final spanHalf = (halfW * 0.62) - inset;
-      final springY = archBaseY - archHeight * 0.48;
-      final apexY = topY + archHeight * 0.20 + inset * 1.15;
-
-      final archPath = Path()
-        ..moveTo(archCx - spanHalf, archBaseY - 4.5)
-        ..lineTo(archCx - spanHalf, springY)
-        ..cubicTo(
-          archCx - spanHalf,
-          springY - archHeight * 0.18,
-          archCx - spanHalf * 0.46,
-          apexY + archHeight * 0.05,
-          archCx,
-          apexY,
-        )
-        ..cubicTo(
-          archCx + spanHalf * 0.46,
-          apexY + archHeight * 0.05,
-          archCx + spanHalf,
-          springY - archHeight * 0.18,
-          archCx + spanHalf,
-          springY,
-        )
-        ..lineTo(archCx + spanHalf, archBaseY - 4.5);
-
-      canvas.drawPath(archPath, rib == 0 ? monumentStroke : fineHatchStroke);
-    }
-
-    // Fine Intaglio Horizontal Brickwork Engraving Lines on Left & Right Pilasters
-    final pilasterW = halfW * 0.30;
-    for (var row = 1; row <= 11; row++) {
-      final y = outerRect.top + (outerRect.height / 12.0) * row;
-      // Left pilaster intaglio lines
-      canvas.drawLine(
-        Offset(outerRect.left + 3, y),
-        Offset(outerRect.left + pilasterW, y),
-        fineHatchStroke,
-      );
-      // Right pilaster intaglio lines
-      canvas.drawLine(
-        Offset(outerRect.right - pilasterW, y),
-        Offset(outerRect.right - 3, y),
-        fineHatchStroke,
-      );
-    }
-
-    // Twin Spandrel Rosettes (گلجام‌های دو طرف طاق بُست روی اسکناس ۱۰۰ افغانی)
-    final spandrelY = topY + archHeight * 0.24;
-    final spandrelOffsetX = halfW * 0.70;
-    for (final sign in const <double>[-1.0, 1.0]) {
-      final cx = archCx + sign * spandrelOffsetX;
-      canvas.drawCircle(Offset(cx, spandrelY), 5.2, monumentStroke);
-      canvas.drawCircle(Offset(cx, spandrelY), 2.4, fineHatchStroke);
-    }
-
-    // Subtle Perspective Horizon Lines inside the Archway (giving depth like real banknote intaglio)
-    for (var d = 1; d <= 4; d++) {
-      final y = archBaseY - 6.0 - d * 5.5;
-      final w = halfW * (0.46 - d * 0.06);
-      canvas.drawLine(Offset(archCx - w, y), Offset(archCx + w, y), fineHatchStroke);
-    }
-  }
-
-  Rect innerRectClamp(Rect r) {
-    if (r.width <= 0 || r.height <= 0) return Rect.zero;
-    return r;
   }
 
   @override
-  bool shouldRepaint(covariant _AfghanBanknoteLandmarkPainter oldDelegate) {
-    return oldDelegate.isDark != isDark ||
-        oldDelegate.inkColor != inkColor ||
-        oldDelegate.accentColor != accentColor;
-  }
+  bool shouldRepaint(covariant _AfghanBanknoteHorizonVectorPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
 }
 
-/// Subtle Banknote Guilloché & Geometric Micro-Pattern for the Physical PBank Card (`WhiteCardScreen`).
+/// Banknote Rose-Engine Guilloché & Geometric Micro-Pattern for the Physical PBank Card (`WhiteCardScreen`).
 class AfghanCardMicroGuilloche extends StatelessWidget {
   const AfghanCardMicroGuilloche({
     super.key,
@@ -834,9 +927,11 @@ class AfghanCardMicroGuilloche extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IgnorePointer(
-      child: CustomPaint(
-        painter: _AfghanCardMicroGuillochePainter(lineColor: lineColor),
-        child: const SizedBox.expand(),
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _AfghanCardMicroGuillochePainter(lineColor: lineColor),
+          child: const SizedBox.expand(),
+        ),
       ),
     );
   }
@@ -850,20 +945,29 @@ class _AfghanCardMicroGuillochePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final paint = Paint()
+
+    final primaryPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.7
+      ..strokeWidth = 0.68
       ..color = lineColor;
 
-    final cx = size.width * 0.85;
-    final cy = size.height * 0.22;
-    for (var i = 0; i < 9; i++) {
-      final rBase = 26.0 + i * 15.0;
+    final subtlePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.48
+      ..color = lineColor.withValues(alpha: (lineColor.a * 0.65).clamp(0.0, 1.0));
+
+    // 1. Interwoven 12-petal Herati Shamsa Rose-Engine Medallion (upper right)
+    final cx = size.width * 0.84;
+    final cy = size.height * 0.24;
+    for (var i = 0; i < 10; i++) {
+      final rBase = 20.0 + i * 13.5;
       final path = Path();
-      const n = 96;
+      const n = 128;
       for (var s = 0; s <= n; s++) {
         final a = (s / n) * math.pi * 2;
-        final r = rBase + math.sin(a * 8 + i * 0.35) * 4.2;
+        final r = rBase +
+            math.sin(a * 12 + i * 0.42) * 3.8 +
+            math.cos(a * 6 - i * 0.28) * 1.9;
         final x = cx + math.cos(a) * r;
         final y = cy + math.sin(a) * r;
         if (s == 0) {
@@ -872,7 +976,26 @@ class _AfghanCardMicroGuillochePainter extends CustomPainter {
           path.lineTo(x, y);
         }
       }
-      canvas.drawPath(path, paint);
+      canvas.drawPath(path, i.isEven ? primaryPaint : subtlePaint);
+    }
+
+    // 2. Diagonal Banknote Lathe Ribbon Sweeping Across Lower-Left
+    for (var w = 0; w < 5; w++) {
+      final p = Path();
+      const steps = 64;
+      for (var k = 0; k <= steps; k++) {
+        final t = k / steps;
+        final x = t * size.width * 0.78;
+        final y = size.height * (0.76 + (w - 2) * 0.032) +
+            math.sin(t * math.pi * 3.2 + w * 0.45) * 9.0 +
+            math.cos(t * math.pi * 7.5 - w * 0.35) * 2.5;
+        if (k == 0) {
+          p.moveTo(x, y);
+        } else {
+          p.lineTo(x, y);
+        }
+      }
+      canvas.drawPath(p, subtlePaint);
     }
   }
 
@@ -881,3 +1004,4 @@ class _AfghanCardMicroGuillochePainter extends CustomPainter {
     return oldDelegate.lineColor != lineColor;
   }
 }
+

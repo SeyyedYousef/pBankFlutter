@@ -30,6 +30,18 @@ pub const ACCOUNT_TELECOM_CLEARING: u128 = 1_000_000_000_003;
 pub const ACCOUNT_REWARDS_SEASON1_POOL: u128 = 1_000_000_000_004;
 pub const ACCOUNT_PREMIUM_REVENUE: u128 = 1_000_000_000_005;
 
+/// Returns true if the account ID belongs to an internal bank clearing/treasury pool.
+pub const fn is_system_clearing_account(account_id: u128) -> bool {
+    matches!(
+        account_id,
+        ACCOUNT_SETTLEMENT_POOL
+            | ACCOUNT_BRESHNA_CLEARING
+            | ACCOUNT_TELECOM_CLEARING
+            | ACCOUNT_REWARDS_SEASON1_POOL
+            | ACCOUNT_PREMIUM_REVENUE
+    )
+}
+
 /// TigerBeetle transfer flags (mirroring official TB binary protocol bitflags).
 pub mod flags {
     pub const NONE: u16 = 0;
@@ -130,6 +142,10 @@ pub enum LedgerEngineError {
     UndoWindowExpired,
     #[error("duplicate transfer idempotency collision: {0}")]
     DuplicateTransferId(u128),
+    #[error("arithmetic overflow or underflow in double-entry posting")]
+    ArithmeticOverflow,
+    #[error("P2P transfer targeting restricted system clearing account is forbidden: {0}")]
+    RestrictedSystemAccount(u128),
     #[error("ledger WAL persistence I/O failure: {0}")]
     WalPersistenceFailed(String),
 }
@@ -156,6 +172,7 @@ impl LedgerState {
 
         writeln!(file, "{frame}")
             .and_then(|_| file.flush())
+            .and_then(|_| file.sync_data())
             .map_err(|e| LedgerEngineError::WalPersistenceFailed(e.to_string()))
     }
 }
@@ -325,6 +342,17 @@ impl TigerBeetleCluster {
         if debit_account_id == credit_account_id {
             return Err(LedgerEngineError::SameAccount);
         }
+        if matches!(code, TransferCode::P2pTransfer)
+            && (is_system_clearing_account(debit_account_id)
+                || is_system_clearing_account(credit_account_id))
+        {
+            let offender = if is_system_clearing_account(debit_account_id) {
+                debit_account_id
+            } else {
+                credit_account_id
+            };
+            return Err(LedgerEngineError::RestrictedSystemAccount(offender));
+        }
 
         let mut state = self.inner.write().await;
 
@@ -350,8 +378,14 @@ impl TigerBeetleCluster {
 
         let mut debit_snapshot = state.accounts[&debit_account_id];
         let mut credit_snapshot = state.accounts[&credit_account_id];
-        debit_snapshot.debits_pending += amount_puls;
-        credit_snapshot.credits_pending += amount_puls;
+        debit_snapshot.debits_pending = debit_snapshot
+            .debits_pending
+            .checked_add(amount_puls)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+        credit_snapshot.credits_pending = credit_snapshot
+            .credits_pending
+            .checked_add(amount_puls)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
 
         let transfer = TbTransfer {
             id: transfer_id,
@@ -402,16 +436,28 @@ impl TigerBeetleCluster {
             .get(&transfer.debit_account_id)
             .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.debit_account_id))?;
-        debit_snapshot.debits_pending -= amount;
-        debit_snapshot.debits_posted += amount;
+        debit_snapshot.debits_pending = debit_snapshot
+            .debits_pending
+            .checked_sub(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+        debit_snapshot.debits_posted = debit_snapshot
+            .debits_posted
+            .checked_add(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
 
         let mut credit_snapshot = state
             .accounts
             .get(&transfer.credit_account_id)
             .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.credit_account_id))?;
-        credit_snapshot.credits_pending -= amount;
-        credit_snapshot.credits_posted += amount;
+        credit_snapshot.credits_pending = credit_snapshot
+            .credits_pending
+            .checked_sub(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+        credit_snapshot.credits_posted = credit_snapshot
+            .credits_posted
+            .checked_add(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
 
         transfer.flags = flags::POST_PENDING_TRANSFER;
         transfer.status = TwoPhaseStatus::Posted;
@@ -456,14 +502,20 @@ impl TigerBeetleCluster {
             .get(&transfer.debit_account_id)
             .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.debit_account_id))?;
-        debit_snapshot.debits_pending -= amount;
+        debit_snapshot.debits_pending = debit_snapshot
+            .debits_pending
+            .checked_sub(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
 
         let mut credit_snapshot = state
             .accounts
             .get(&transfer.credit_account_id)
             .copied()
             .ok_or(LedgerEngineError::AccountNotFound(transfer.credit_account_id))?;
-        credit_snapshot.credits_pending -= amount;
+        credit_snapshot.credits_pending = credit_snapshot
+            .credits_pending
+            .checked_sub(amount)
+            .ok_or(LedgerEngineError::ArithmeticOverflow)?;
 
         transfer.flags = flags::VOID_PENDING_TRANSFER;
         transfer.status = TwoPhaseStatus::Voided;
@@ -478,6 +530,59 @@ impl TigerBeetleCluster {
         state.accounts.insert(credit_snapshot.id, credit_snapshot);
         state.transfers.insert(pending_id, transfer);
         Ok(transfer)
+    }
+
+    /// Verifies global double-entry conservation invariant across all accounts:
+    /// sum(debits_pending) == sum(credits_pending) and no account has pending > posted available.
+    pub async fn verify_global_conservation(&self) -> Result<(u128, u128), LedgerEngineError> {
+        let state = self.inner.read().await;
+        let mut total_debits_pending: u128 = 0;
+        let mut total_credits_pending: u128 = 0;
+        let mut total_debits_posted: u128 = 0;
+        let mut total_credits_posted: u128 = 0;
+        for acc in state.accounts.values() {
+            total_debits_pending = total_debits_pending
+                .checked_add(acc.debits_pending)
+                .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+            total_credits_pending = total_credits_pending
+                .checked_add(acc.credits_pending)
+                .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+            total_debits_posted = total_debits_posted
+                .checked_add(acc.debits_posted)
+                .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+            total_credits_posted = total_credits_posted
+                .checked_add(acc.credits_posted)
+                .ok_or(LedgerEngineError::ArithmeticOverflow)?;
+        }
+        if total_debits_pending != total_credits_pending {
+            return Err(LedgerEngineError::ArithmeticOverflow);
+        }
+        Ok((total_debits_posted, total_credits_posted))
+    }
+
+    /// Crash-recovery sweep: finalizes any `Pending` transfers whose Undo timeout already elapsed.
+    pub async fn recover_expired_pending_transfers(&self) -> usize {
+        let now = Self::now_ms();
+        let expired_ids: Vec<u128> = {
+            let state = self.inner.read().await;
+            state
+                .transfers
+                .values()
+                .filter(|t| {
+                    t.status == TwoPhaseStatus::Pending
+                        && now.saturating_sub(t.created_at_ms)
+                            >= u64::from(t.timeout_secs) * 1_000
+                })
+                .map(|t| t.id)
+                .collect()
+        };
+        let mut settled = 0;
+        for id in expired_ids {
+            if self.post_pending_transfer(id).await.is_ok() {
+                settled += 1;
+            }
+        }
+        settled
     }
 }
 

@@ -37,6 +37,14 @@ class WalletAccountEntity {
     this.avatarAsset = '',
     this.monthlySpentAfn = 0,
     this.kycStatus = 'verified',
+    this.kycNfcChipVerified = true,
+    this.kycLivenessVerified = true,
+    this.kycVerifiedAtSolar = '۱۴۰۵/۰۹/۱۵',
+    this.kycRejectionReasonDari = '',
+    this.kycBranchBookingCode = '',
+    this.kycBranchNameDari = '',
+    this.kycBranchSlotDari = '',
+    this.kycBranchHandoverPin = '',
   });
 
   final String accountId;
@@ -54,8 +62,18 @@ class WalletAccountEntity {
   final String avatarAsset;
   final int monthlySpentAfn;
   final String kycStatus;
+  final bool kycNfcChipVerified;
+  final bool kycLivenessVerified;
+  final String kycVerifiedAtSolar;
+  final String kycRejectionReasonDari;
+  final String kycBranchBookingCode;
+  final String kycBranchNameDari;
+  final String kycBranchSlotDari;
+  final String kycBranchHandoverPin;
 
   bool get isKycVerified => kycTier != DabKycTierEntity.tier1Basic && kycStatus == 'verified';
+
+  bool get hasBranchAppointment => kycBranchBookingCode.isNotEmpty;
 
   String get displayNameDari =>
       isKycVerified ? fullNameDari : pbankAlias.replaceFirst(RegExp(r'^@'), '');
@@ -76,6 +94,14 @@ class WalletAccountEntity {
     String? avatarAsset,
     int? monthlySpentAfn,
     String? kycStatus,
+    bool? kycNfcChipVerified,
+    bool? kycLivenessVerified,
+    String? kycVerifiedAtSolar,
+    String? kycRejectionReasonDari,
+    String? kycBranchBookingCode,
+    String? kycBranchNameDari,
+    String? kycBranchSlotDari,
+    String? kycBranchHandoverPin,
   }) {
     return WalletAccountEntity(
       accountId: accountId ?? this.accountId,
@@ -93,6 +119,14 @@ class WalletAccountEntity {
       avatarAsset: avatarAsset ?? this.avatarAsset,
       monthlySpentAfn: monthlySpentAfn ?? this.monthlySpentAfn,
       kycStatus: kycStatus ?? this.kycStatus,
+      kycNfcChipVerified: kycNfcChipVerified ?? this.kycNfcChipVerified,
+      kycLivenessVerified: kycLivenessVerified ?? this.kycLivenessVerified,
+      kycVerifiedAtSolar: kycVerifiedAtSolar ?? this.kycVerifiedAtSolar,
+      kycRejectionReasonDari: kycRejectionReasonDari ?? this.kycRejectionReasonDari,
+      kycBranchBookingCode: kycBranchBookingCode ?? this.kycBranchBookingCode,
+      kycBranchNameDari: kycBranchNameDari ?? this.kycBranchNameDari,
+      kycBranchSlotDari: kycBranchSlotDari ?? this.kycBranchSlotDari,
+      kycBranchHandoverPin: kycBranchHandoverPin ?? this.kycBranchHandoverPin,
     );
   }
 }
@@ -116,6 +150,11 @@ class TransactionRecordEntity {
     this.shariaLabelDari = '',
     this.readTimeDari = '۱۴:۲۲',
     this.feeAfn = 0,
+    this.issuerIsPremium = false,
+    this.issuerReceiptThemeId = '',
+    this.issuerAuraColorId = '',
+    this.giftEnvelopeId,
+    this.giftNoteDari,
   });
 
   final String id;
@@ -135,6 +174,11 @@ class TransactionRecordEntity {
   final String shariaLabelDari;
   final String readTimeDari;
   final int feeAfn;
+  final bool issuerIsPremium;
+  final String issuerReceiptThemeId;
+  final String issuerAuraColorId;
+  final String? giftEnvelopeId;
+  final String? giftNoteDari;
 
   String get effectiveShariaLabel =>
       shariaLabelDari.isNotEmpty ? shariaLabelDari : shariaContract.dariLabel;
@@ -143,6 +187,11 @@ class TransactionRecordEntity {
     TransferPhaseStatus? status,
     bool? isSeenByRecipient,
     int? undoRemainingSeconds,
+    bool? issuerIsPremium,
+    String? issuerReceiptThemeId,
+    String? issuerAuraColorId,
+    String? giftEnvelopeId,
+    String? giftNoteDari,
   }) {
     return TransactionRecordEntity(
       id: id,
@@ -162,6 +211,11 @@ class TransactionRecordEntity {
       shariaLabelDari: shariaLabelDari,
       readTimeDari: readTimeDari,
       feeAfn: feeAfn,
+      issuerIsPremium: issuerIsPremium ?? this.issuerIsPremium,
+      issuerReceiptThemeId: issuerReceiptThemeId ?? this.issuerReceiptThemeId,
+      issuerAuraColorId: issuerAuraColorId ?? this.issuerAuraColorId,
+      giftEnvelopeId: giftEnvelopeId ?? this.giftEnvelopeId,
+      giftNoteDari: giftNoteDari ?? this.giftNoteDari,
     );
   }
 }
@@ -448,6 +502,7 @@ class PremiumSettingsEntity {
   const PremiumSettingsEntity({
     this.activePlanId = 'semiannual',
     this.auraColorId = 'gold',
+    this.receiptThemeId = 'gold',
     this.stealthGhostMode = false,
     this.readReceiptsEnabled = true,
     this.goldenReceiptEnabled = true,
@@ -458,10 +513,12 @@ class PremiumSettingsEntity {
     this.shopLocationDari = '',
     this.shopHoursDari = '',
     this.premiumContactIds = const <String>[],
+    this.contactAuraColors = const <String, String>{},
   });
 
   final String activePlanId;
   final String auraColorId;
+  final String receiptThemeId;
   final bool stealthGhostMode;
   final bool readReceiptsEnabled;
   final bool goldenReceiptEnabled;
@@ -472,10 +529,14 @@ class PremiumSettingsEntity {
   final String shopLocationDari;
   final String shopHoursDari;
   final List<String> premiumContactIds;
+  final Map<String, String> contactAuraColors;
+
+  String auraForContact(String contactId) => contactAuraColors[contactId] ?? 'gold';
 
   PremiumSettingsEntity copyWith({
     String? activePlanId,
     String? auraColorId,
+    String? receiptThemeId,
     bool? stealthGhostMode,
     bool? readReceiptsEnabled,
     bool? goldenReceiptEnabled,
@@ -486,10 +547,12 @@ class PremiumSettingsEntity {
     String? shopLocationDari,
     String? shopHoursDari,
     List<String>? premiumContactIds,
+    Map<String, String>? contactAuraColors,
   }) {
     return PremiumSettingsEntity(
       activePlanId: activePlanId ?? this.activePlanId,
       auraColorId: auraColorId ?? this.auraColorId,
+      receiptThemeId: receiptThemeId ?? this.receiptThemeId,
       stealthGhostMode: stealthGhostMode ?? this.stealthGhostMode,
       readReceiptsEnabled: readReceiptsEnabled ?? this.readReceiptsEnabled,
       goldenReceiptEnabled: goldenReceiptEnabled ?? this.goldenReceiptEnabled,
@@ -500,6 +563,7 @@ class PremiumSettingsEntity {
       shopLocationDari: shopLocationDari ?? this.shopLocationDari,
       shopHoursDari: shopHoursDari ?? this.shopHoursDari,
       premiumContactIds: premiumContactIds ?? this.premiumContactIds,
+      contactAuraColors: contactAuraColors ?? this.contactAuraColors,
     );
   }
 }

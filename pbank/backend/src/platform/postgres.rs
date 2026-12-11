@@ -164,9 +164,12 @@ impl PostgresStore {
         sqlx::query(
             r#"
             INSERT INTO idempotency_keys
-                (idempotency_key, user_id, endpoint_path, request_sha256_hex, response_status, response_body_json)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (idempotency_key) DO NOTHING
+                (idempotency_key, user_id, endpoint_path, request_sha256_hex, response_status, response_body_json, status)
+            VALUES ($1, $2, $3, $4, $5, $6, 'COMPLETED')
+            ON CONFLICT (user_id, idempotency_key) DO UPDATE
+                SET response_status = EXCLUDED.response_status,
+                    response_body_json = EXCLUDED.response_body_json,
+                    status = 'COMPLETED'
             "#,
         )
         .bind(idempotency_key)
@@ -286,20 +289,27 @@ impl PostgresStore {
         Ok(alert_id)
     }
 
-    /// Claims up to `batch_size` unpublished outbox rows inside a single transaction using
-    /// `FOR UPDATE SKIP LOCKED` so horizontally-scaled Rust pods never double-publish.
+    /// Atomically leases up to `batch_size` unpublished outbox rows using `FOR UPDATE SKIP LOCKED`
+    /// and stamps `claimed_at = NOW()` so horizontally-scaled Rust pods never double-publish.
     pub async fn fetch_pending_outbox_batch(
         &self,
         batch_size: i64,
     ) -> Result<Vec<PendingOutboxRow>, PostgresStoreError> {
         let rows: Vec<(Uuid, String, serde_json::Value, i32)> = sqlx::query_as(
             r#"
-            SELECT id, topic, payload, retry_count
-            FROM outbox_events
-            WHERE published_at IS NULL AND retry_count < 8
-            ORDER BY created_at ASC
-            LIMIT $1
-            FOR UPDATE SKIP LOCKED
+            UPDATE outbox_events
+            SET claimed_at = NOW()
+            WHERE id IN (
+                SELECT id
+                FROM outbox_events
+                WHERE published_at IS NULL
+                  AND retry_count < 8
+                  AND (claimed_at IS NULL OR claimed_at < NOW() - INTERVAL '30 seconds')
+                ORDER BY created_at ASC
+                LIMIT $1
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id, topic, payload, retry_count
             "#,
         )
         .bind(batch_size)

@@ -39,6 +39,7 @@ class OfflineSyncEngine {
 
   final MutationTransportFn _transport;
   final List<QueuedOfflineMutation> _queue = <QueuedOfflineMutation>[];
+  final Set<String> _deliveredKeys = <String>{};
   bool _isFlushing = false;
 
   int get pendingCount => _queue.length;
@@ -47,8 +48,13 @@ class OfflineSyncEngine {
   String enqueue({
     required String endpoint,
     required Map<String, Object?> payload,
+    String? explicitIdempotencyKey,
   }) {
-    final key = _uuid.v7();
+    final key = explicitIdempotencyKey ?? _uuid.v7();
+    if (_deliveredKeys.contains(key) ||
+        _queue.any((QueuedOfflineMutation m) => m.idempotencyKey == key)) {
+      return key;
+    }
     _queue.add(
       QueuedOfflineMutation(
         idempotencyKey: key,
@@ -60,7 +66,8 @@ class OfflineSyncEngine {
     return key;
   }
 
-  /// Flushes all queued mutations in strict FIFO order; retains failed items up to `maxRetries`.
+  /// Flushes all queued mutations in strict FIFO order without losing or reordering
+  /// mutations enqueued concurrently mid-flush, and deduplicates already-delivered keys.
   Future<int> flushQueue() async {
     if (_isFlushing || _queue.isEmpty) return 0;
     _isFlushing = true;
@@ -69,13 +76,21 @@ class OfflineSyncEngine {
     try {
       final snapshot = List<QueuedOfflineMutation>.from(_queue);
       _queue.clear();
+      final failedToRetry = <QueuedOfflineMutation>[];
 
       for (final item in snapshot) {
+        if (_deliveredKeys.contains(item.idempotencyKey)) {
+          continue;
+        }
         final ok = await _transport(item.endpoint, item.idempotencyKey, item.payload);
         if (ok) {
+          _deliveredKeys.add(item.idempotencyKey);
+          if (_deliveredKeys.length > 2048) {
+            _deliveredKeys.remove(_deliveredKeys.first);
+          }
           delivered++;
         } else if (item.retryCount + 1 < maxRetries) {
-          _queue.add(
+          failedToRetry.add(
             QueuedOfflineMutation(
               idempotencyKey: item.idempotencyKey,
               endpoint: item.endpoint,
@@ -84,6 +99,11 @@ class OfflineSyncEngine {
             ),
           );
         }
+      }
+
+      if (failedToRetry.isNotEmpty) {
+        // Place failed earlier mutations ahead of any mutations enqueued mid-flush
+        _queue.insertAll(0, failedToRetry);
       }
       return delivered;
     } finally {

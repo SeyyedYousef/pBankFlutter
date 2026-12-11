@@ -6,6 +6,7 @@ import '../../entities/banking_models.dart';
 import '../../features/home/presentation/history_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/home/presentation/wallet_controller.dart';
+import '../../features/kyc/presentation/kyc_identity_hub_screen.dart';
 import '../../features/kyc/presentation/kyc_wizard_screen.dart';
 import '../../features/onboarding/presentation/onboarding_screen.dart';
 import '../../features/premium/presentation/premium_sheet.dart';
@@ -23,12 +24,16 @@ class PBankAppShell extends ConsumerStatefulWidget {
     super.key,
     required this.selectedThemeIndex,
     required this.onSelectThemeIndex,
+    this.selectedFontScalePercent = 100,
+    this.onSelectFontScalePercent,
     this.showInitialSplash = false,
     this.requireInitialOnboarding = false,
   });
 
   final int selectedThemeIndex;
   final ValueChanged<int> onSelectThemeIndex;
+  final int selectedFontScalePercent;
+  final ValueChanged<int>? onSelectFontScalePercent;
   final bool showInitialSplash;
   final bool requireInitialOnboarding;
 
@@ -70,8 +75,12 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
           beneficiaries: walletState.beneficiaries,
           initialRecipient: initialRecipient,
           premiumSettings: walletState.premium,
-          hidePhoneInReceipts: walletState.premium.hidePhoneInReceipts,
+          hidePhoneInReceipts: false,
           onBoostBeneficiaryToFirst: controller.boostBeneficiaryToFirst,
+          onOpenTopUp: () {
+            Navigator.of(context).pop();
+            _openReceiveFlow(initialMode: 'topup');
+          },
           onAddContact: (String name, String phone) {
             controller.addBeneficiary(nameDari: name, phone: phone);
           },
@@ -81,6 +90,23 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
               recipientName: name,
               recipientAlias: alias,
               memoDari: memo,
+            );
+          },
+          onSubmittedWithEnvelope: (
+            int amountAfn,
+            String name,
+            String alias,
+            String memo,
+            String? giftEnvelopeId,
+            String? giftNoteDari,
+          ) {
+            _lastSubmittedTxId = controller.submitTransferWithUndo(
+              amountAfn,
+              recipientName: name,
+              recipientAlias: alias,
+              memoDari: memo,
+              giftEnvelopeId: giftEnvelopeId,
+              giftNoteDari: giftNoteDari,
             );
           },
           onUndoSubmittedTx: (_) {
@@ -135,6 +161,8 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
         userPhone: walletState.wallet.phone,
         userAvatarAsset: walletState.wallet.avatarAsset,
         beneficiaries: walletState.beneficiaries,
+        transactions: walletState.transactions,
+        walletBalanceAfn: walletState.wallet.balanceAfn,
         currentSettings: walletState.premium,
         onUpdateSettings: controller.updatePremiumSettings,
         onSelectPlan: (String planId, int priceAfn, String titleDari) {
@@ -145,6 +173,9 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
           );
         },
         onGiftPremiumToContact: controller.giftPremiumToContact,
+        onReserveShortAlias: (String cleanHandle) {
+          controller.updateProfileDetails(pbankAlias: '@$cleanHandle');
+        },
         onActivateSixMonth: () => Navigator.of(context).pop(),
       ),
     );
@@ -192,16 +223,48 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
           cardholderNameDari: walletState.wallet.fullNameDari,
           username: walletState.wallet.pbankAlias.replaceFirst('@', ''),
           iban: walletState.wallet.afghanIban,
+          walletBalanceAfn: walletState.wallet.balanceAfn,
+          isKycVerified: walletState.wallet.isKycVerified,
+          isPremium: walletState.wallet.isPremium,
           monthlySpentAfn: walletState.wallet.monthlySpentAfn,
           initialIsLinked: walletState.isCardLinked,
+          initialCardStatus: walletState.cardStatus,
           initialColor: walletState.cardColor,
           initialSerial: walletState.cardSerial,
           initialPan: walletState.cardNumber,
           initialFrozen: walletState.cardFrozen,
           initialAtmEnabled: walletState.cardAtmEnabled,
           initialPosEnabled: walletState.cardPosNfcEnabled,
+          initialNfcTapEnabled: walletState.cardNfcTapEnabled,
+          initialOnlineEnabled: walletState.cardOnlineEnabled,
           initialOnlineLimitK: walletState.cardOnlineLimitK,
+          initialAtmLimitK: walletState.cardAtmLimitK,
+          initialPosLimitK: walletState.cardPosLimitK,
+          initialPinBlockHex: walletState.cardPinBlockHex,
+          initialPinWrongTries: walletState.cardPinWrongTries,
+          initialAtc: walletState.cardAtc,
+          initialDeliveryAddress: walletState.cardDeliveryAddress,
+          initialOrderTrackingCode: walletState.cardOrderTrackingCode,
+          initialOrderHandoverPin: walletState.cardOrderHandoverPin,
+          initialConsumedQrTokens: walletState.consumedCardQrTokens,
+          initialHasVirtualCard: walletState.hasVirtualCard,
+          initialCardIssuedCount: walletState.cardIssuedCount,
+          atmSpentTodayAfn: walletState.cardAtmSpentTodayAfn,
+          posSpentTodayAfn: walletState.cardPosSpentTodayAfn,
+          onlineSpentTodayAfn: walletState.cardOnlineSpentTodayAfn,
+          cardTransactions: walletState.transactions
+              .where((TransactionRecordEntity t) =>
+                  t.category == 'card_payment' ||
+                  t.category == 'card_fee' ||
+                  t.category == 'card_refund')
+              .toList(),
+          disputedCardTxIds: walletState.disputedCardTxIds,
           onCardStateChanged: controller.updatePhysicalCardState,
+          onCardPurchaseApproved: controller.recordCardPurchase,
+          onChargeReissueFee: controller.chargeCardReissueFee,
+          onDisputeCardTx: controller.disputeAndRefundCardTransaction,
+          onRequestTopUp: () => _openReceiveFlow(initialMode: 'topup'),
+          onOpenKyc: () => _openKycWizard(),
         ),
       ),
     );
@@ -209,6 +272,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
 
   void _openHistoryScreen() {
     final walletState = ref.read(pbankWalletProvider);
+    final controller = ref.read(pbankWalletProvider.notifier);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => HistoryScreen(
@@ -216,6 +280,11 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
           transactions: walletState.transactions,
           premiumSettings: walletState.premium,
           beneficiaries: walletState.beneficiaries,
+          onTapTopUp: () {
+            Navigator.of(context).pop();
+            _openReceiveFlow(initialMode: 'topup');
+          },
+          onTapUndo: controller.undoTransfer,
         ),
       ),
     );
@@ -305,7 +374,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                       style: TextStyle(
                                         fontFamily: 'Vazirmatn',
                                         fontSize: 16,
-                                        fontWeight: FontWeight.w900,
+                                        fontWeight: FontWeight.w700,
                                         color: p.textPrimary,
                                       ),
                                     ),
@@ -357,7 +426,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                           style: TextStyle(
                                             fontFamily: 'Vazirmatn',
                                             fontSize: 15,
-                                            fontWeight: FontWeight.w800,
+                                            fontWeight: FontWeight.w700,
                                             color: p.textPrimary,
                                           ),
                                         ),
@@ -377,7 +446,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                     style: TextStyle(
                                       fontFamily: 'Vazirmatn',
                                       fontSize: 13,
-                                      fontWeight: FontWeight.w800,
+                                      fontWeight: FontWeight.w700,
                                       color: p.pistachioInk,
                                     ),
                                   ),
@@ -415,7 +484,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                           style: TextStyle(
                                             fontFamily: 'Vazirmatn',
                                             fontSize: 15,
-                                            fontWeight: FontWeight.w800,
+                                            fontWeight: FontWeight.w700,
                                             color: p.textPrimary,
                                           ),
                                         ),
@@ -437,7 +506,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                       style: TextStyle(
                                         fontFamily: 'JetBrainsMono',
                                         fontSize: 13.5,
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w700,
                                         color: p.pistachioInk,
                                       ),
                                     ),
@@ -508,7 +577,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
                                     style: TextStyle(
                                       fontFamily: 'Vazirmatn',
                                       fontSize: 12.5,
-                                      fontWeight: FontWeight.w800,
+                                      fontWeight: FontWeight.w700,
                                       color: p.pistachioInk,
                                     ),
                                   ),
@@ -627,7 +696,19 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
         onToggleBalanceHidden: controller.toggleBalanceHidden,
         onTapSend: () => _openSendFlow(),
         onQuickSendToContact: (BeneficiaryEntity c) => _openSendFlow(initialRecipient: c),
+        onQuickAddAndSend: (String name, String phone, String avatarAsset) {
+          final saved = controller.addBeneficiary(
+            nameDari: name,
+            phone: phone,
+            avatarAsset: avatarAsset,
+          );
+          _openSendFlow(initialRecipient: saved);
+        },
         onBoostBeneficiaryToFirst: controller.boostBeneficiaryToFirst,
+        onToggleTopContact: controller.toggleTopContactFavorite,
+        onAddContact: (String name, String phone) {
+          controller.addBeneficiary(nameDari: name, phone: phone);
+        },
         onTapReceive: () => _openReceiveFlow(initialMode: 'qr'),
         onTapTopUp: () => _openReceiveFlow(initialMode: 'topup'),
         onOpenScanner: () => _openReceiveFlow(initialMode: 'scanner'),
@@ -652,6 +733,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
       RewardsScreen(
         snapshot: state.rewards,
         username: state.wallet.pbankAlias.replaceFirst('@', ''),
+        isPremium: state.wallet.isPremium,
         onInstantClaim: controller.claimRewardsVault,
         onClaimRewardAmount: controller.claimRewardAmount,
         onUpdateSnapshot: controller.updateRewardsSnapshot,
@@ -663,9 +745,12 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
       ),
       ProfileScreen(
         wallet: state.wallet,
+        premiumSettings: state.premium,
         transactions: state.transactions,
         selectedThemeIndex: widget.selectedThemeIndex,
         onSelectThemeIndex: widget.onSelectThemeIndex,
+        selectedFontScalePercent: widget.selectedFontScalePercent,
+        onSelectFontScalePercent: widget.onSelectFontScalePercent,
         onOpenKyc: () => _openKycWizard(),
         onOpenWhiteCard: _openWhiteCard,
         onOpenPremium: _openPremiumSheet,
@@ -673,20 +758,61 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
         onSubViewChanged: (bool isSub) => setState(() => _isProfileSubView = isSub),
         balanceHidden: state.balanceHidden,
         onToggleBalanceHidden: controller.toggleBalanceHidden,
+        kycHubBuilder: (_) => KycIdentityHubScreen(
+          wallet: state.wallet,
+          onOpenCameraKycWizard: () => _openKycWizard(),
+          onCompleteNfcTier2: controller.completeNfcTier2Verification,
+          onBookTier3Branch: controller.bookTier3BranchAppointment,
+          onCancelTier3Branch: controller.cancelTier3BranchAppointment,
+          onCompleteTier3InPerson: controller.completeTier3InPersonVerification,
+          embedded: true,
+        ),
         whiteCardBuilder: (_) => WhiteCardScreen(
           cardholderNameDari: state.wallet.fullNameDari,
           username: state.wallet.pbankAlias.replaceFirst('@', ''),
           iban: state.wallet.afghanIban,
+          walletBalanceAfn: state.wallet.balanceAfn,
+          isKycVerified: state.wallet.isKycVerified,
+          isPremium: state.wallet.isPremium,
           monthlySpentAfn: state.wallet.monthlySpentAfn,
           initialIsLinked: state.isCardLinked,
+          initialCardStatus: state.cardStatus,
           initialColor: state.cardColor,
           initialSerial: state.cardSerial,
           initialPan: state.cardNumber,
           initialFrozen: state.cardFrozen,
           initialAtmEnabled: state.cardAtmEnabled,
           initialPosEnabled: state.cardPosNfcEnabled,
+          initialNfcTapEnabled: state.cardNfcTapEnabled,
+          initialOnlineEnabled: state.cardOnlineEnabled,
           initialOnlineLimitK: state.cardOnlineLimitK,
+          initialAtmLimitK: state.cardAtmLimitK,
+          initialPosLimitK: state.cardPosLimitK,
+          initialPinBlockHex: state.cardPinBlockHex,
+          initialPinWrongTries: state.cardPinWrongTries,
+          initialAtc: state.cardAtc,
+          initialDeliveryAddress: state.cardDeliveryAddress,
+          initialOrderTrackingCode: state.cardOrderTrackingCode,
+          initialOrderHandoverPin: state.cardOrderHandoverPin,
+          initialConsumedQrTokens: state.consumedCardQrTokens,
+          initialHasVirtualCard: state.hasVirtualCard,
+          initialCardIssuedCount: state.cardIssuedCount,
+          atmSpentTodayAfn: state.cardAtmSpentTodayAfn,
+          posSpentTodayAfn: state.cardPosSpentTodayAfn,
+          onlineSpentTodayAfn: state.cardOnlineSpentTodayAfn,
+          cardTransactions: state.transactions
+              .where((TransactionRecordEntity t) =>
+                  t.category == 'card_payment' ||
+                  t.category == 'card_fee' ||
+                  t.category == 'card_refund')
+              .toList(),
+          disputedCardTxIds: state.disputedCardTxIds,
           onCardStateChanged: controller.updatePhysicalCardState,
+          onCardPurchaseApproved: controller.recordCardPurchase,
+          onChargeReissueFee: controller.chargeCardReissueFee,
+          onDisputeCardTx: controller.disputeAndRefundCardTransaction,
+          onRequestTopUp: () => _openReceiveFlow(initialMode: 'topup'),
+          onOpenKyc: () => _openKycWizard(),
           embedded: true,
         ),
         activeDevices: state.activeDevices,
@@ -736,7 +862,7 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
     );
   }
 
-  /// Overflow-Proof Hairline Bottom Navigation Bar (`۱. خانه | ۲. خدمات | ۳. پاداش‌ها | ۴. حساب من`).
+  /// Refined Single-Indicator Hairline Bottom Navigation Bar (`۱. خانه | ۲. خدمات | ۳. پاداش‌ها | ۴. حساب من`).
   Widget _buildCustomBottomNavBar(BuildContext context, PBankPalette p) {
     const items = <(String, IconData, IconData)>[
       ('خانه', Icons.home_outlined, Icons.home_rounded),
@@ -747,68 +873,73 @@ class _PBankAppShellState extends ConsumerState<PBankAppShell> {
 
     return Container(
       decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: 0.97),
-        border: Border(top: BorderSide(color: p.border)),
+        color: p.surface.withValues(alpha: 0.98),
+        border: Border(
+          top: BorderSide(
+            color: p.isDark ? p.border : p.border.withValues(alpha: 0.72),
+            width: p.isDark ? 1.0 : 0.75,
+          ),
+        ),
+        boxShadow: p.isDark
+            ? const <BoxShadow>[]
+            : const <BoxShadow>[
+                BoxShadow(
+                  color: Color(0x090E1711),
+                  blurRadius: 20,
+                  offset: Offset(0, -4),
+                ),
+              ],
       ),
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
             children: List<Widget>.generate(items.length, (int idx) {
               final active = _tabIndex == idx;
               final item = items[idx];
-              final color = active ? p.pistachioInk : p.textSecondary;
+              final color = active ? p.pistachioInk : p.textTertiary;
               return Expanded(
                 child: InkWell(
                   onTap: () => _selectTab(idx),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(16),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 52),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.center,
-                      children: <Widget>[
-                        if (active)
-                          Positioned(
-                            top: -6,
-                            child: Container(
-                              width: 28,
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: p.pistachioInk,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
+                    constraints: const BoxConstraints(minHeight: 54),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: <Widget>[
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: active ? p.pistachioSoft : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Icon(
+                              active ? item.$3 : item.$2,
+                              size: 21,
+                              color: color,
                             ),
                           ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: <Widget>[
-                              Icon(
-                                active ? item.$3 : item.$2,
-                                size: 22,
-                                color: color,
-                              ),
-                              const SizedBox(height: 3),
-                              Text(
-                                item.$1,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: 'Vazirmatn',
-                                  fontSize: 12,
-                                  height: 1.15,
-                                  fontWeight: active ? FontWeight.w900 : FontWeight.w600,
-                                  color: color,
-                                ),
-                              ),
-                            ],
+                          const SizedBox(height: 3),
+                          Text(
+                            item.$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'Vazirmatn',
+                              fontSize: 12,
+                              height: 1.15,
+                              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                              color: active ? p.pistachioInk : p.textSecondary,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

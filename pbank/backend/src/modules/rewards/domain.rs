@@ -104,7 +104,12 @@ impl RewardsProfile {
         if self.claimable_vault_afn == 0 {
             return Err(RewardsDomainError::EmptyClaimVault);
         }
-        let amount = self.claimable_vault_afn;
+        let remaining_cap = SEASON1_CAP_AFN.saturating_sub(self.season1_claimed_afn);
+        if remaining_cap == 0 {
+            self.claimable_vault_afn = 0;
+            return Err(RewardsDomainError::SeasonCapReached);
+        }
+        let amount = self.claimable_vault_afn.min(remaining_cap);
         self.claimable_vault_afn = 0;
         self.season1_claimed_afn = self.season1_claimed_afn.saturating_add(amount);
         Ok(amount)

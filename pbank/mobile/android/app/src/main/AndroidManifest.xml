@@ -1,17 +1,44 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!--
+      Google Play 2026 Minimal Least-Privilege Banking Permissions:
+      - Zero restricted permissions: NO READ_SMS / RECEIVE_SMS (uses SMS Retriever API),
+        NO READ_CONTACTS (uses system Contact Picker), NO QUERY_ALL_PACKAGES,
+        NO READ_CALL_LOG, NO ACCESS_FINE_LOCATION, NO SYSTEM_ALERT_WINDOW.
+    -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
+
+    <!-- Mark optional hardware features non-required so Google Play does not exclude compatible devices -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.fingerprint" android:required="false" />
+
+    <!-- Scoped Android 11+ intent visibility (replaces restricted QUERY_ALL_PACKAGES) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <data android:scheme="tel" />
+        </intent>
+    </queries>
 
     <!--
-      Banking Binary Hardening:
-      - allowBackup="false": Prevents ADB backup extraction of encrypted DB or keystore metadata
-      - usesCleartextTraffic="false": Blocks all plaintext HTTP at the OS network stack
-      - networkSecurityConfig: Enforces TLS 1.3 + SPKI certificate pinning
+      Android 15/16 Banking Binary Hardening:
+      - allowBackup="false" & dataExtractionRules: Prevents ADB/cloud backup extraction
+      - usesCleartextTraffic="false" & networkSecurityConfig: Enforces TLS 1.3 + SPKI pinning
+      - allowCrossUidActivitySwitchFromBelow="false": Blocks Android 15+ StrandHogg task hijacking
+      - enableOnBackInvokedCallback="true": Supports Android 15/16 Predictive Back gestures
     -->
     <application
         android:name="${applicationName}"
@@ -23,6 +50,7 @@
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="true"
+        android:allowCrossUidActivitySwitchFromBelow="false"
         android:supportsRtl="true">
 
         <activity

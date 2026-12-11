@@ -35,6 +35,8 @@ pub enum UtilitiesDomainError {
     InvalidTopUpAmount,
     #[error("شماره میتر برشنا باید بین ۶ تا ۱۴ رقم باشد")]
     InvalidBreshnaMeter,
+    #[error("مبلغ بل برق باید بین ۱ تا ۱٬۰۰۰٬۰۰۰ افغانی باشد")]
+    InvalidBreshnaAmount,
 }
 
 /// Auto-detects the Afghan Telecom operator from any local (`07X...`) or E.164 (`+937X...`) number.
@@ -123,6 +125,9 @@ pub fn quote_breshna_payment(
     let meter: String = meter_raw.chars().filter(|c| c.is_ascii_digit()).collect();
     if !(6..=14).contains(&meter.len()) {
         return Err(UtilitiesDomainError::InvalidBreshnaMeter);
+    }
+    if bill_amount_afn == 0 || bill_amount_afn > 1_000_000 {
+        return Err(UtilitiesDomainError::InvalidBreshnaAmount);
     }
     let service_fee_afn = if is_premium_or_platinum { 0 } else { 15 };
     Ok(BreshnaBillQuote {

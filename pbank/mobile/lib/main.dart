@@ -25,6 +25,7 @@ class PBankApplication extends StatefulWidget {
 
 class _PBankApplicationState extends State<PBankApplication> {
   int _themeIndex = 0;
+  int _fontScalePercent = 100;
 
   PBankThemeMode get _activeMode => switch (_themeIndex) {
         1 => PBankThemeMode.obsidianDark,
@@ -34,6 +35,7 @@ class _PBankApplicationState extends State<PBankApplication> {
 
   @override
   Widget build(BuildContext context) {
+    final userScaleFactor = (_fontScalePercent / 100.0).clamp(0.88, 1.25);
     return MaterialApp(
       title: 'پی‌بانک — بانک پیشگام',
       debugShowCheckedModeBanner: false,
@@ -47,10 +49,7 @@ class _PBankApplicationState extends State<PBankApplication> {
       theme: PBankTheme.build(_activeMode),
       builder: (BuildContext context, Widget? child) {
         final media = MediaQuery.of(context);
-        final clampedScaler = media.textScaler.clamp(
-          minScaleFactor: 0.95,
-          maxScaleFactor: 1.25,
-        );
+        final effectiveScaler = TextScaler.linear(userScaleFactor);
         final appContent = Directionality(
           textDirection: TextDirection.rtl,
           child: child ?? const SizedBox.shrink(),
@@ -66,7 +65,7 @@ class _PBankApplicationState extends State<PBankApplication> {
               : maxAvailHeight.clamp(560.0, 900.0);
           final phoneMedia = media.copyWith(
             size: Size(frameWidth, frameHeight),
-            textScaler: clampedScaler,
+            textScaler: effectiveScaler,
           );
           return ColoredBox(
             color: const Color(0xFF0B0D0C),
@@ -106,13 +105,15 @@ class _PBankApplicationState extends State<PBankApplication> {
         }
 
         return MediaQuery(
-          data: media.copyWith(textScaler: clampedScaler),
+          data: media.copyWith(textScaler: effectiveScaler),
           child: appContent,
         );
       },
       home: PBankAppShell(
         selectedThemeIndex: _themeIndex,
         onSelectThemeIndex: (int idx) => setState(() => _themeIndex = idx),
+        selectedFontScalePercent: _fontScalePercent,
+        onSelectFontScalePercent: (int pct) => setState(() => _fontScalePercent = pct),
         showInitialSplash: true,
         requireInitialOnboarding: widget.requireInitialOnboarding,
       ),

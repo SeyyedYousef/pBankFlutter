@@ -175,7 +175,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 24,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: 0.8,
                     color: p.textPrimary,
                   ),
@@ -208,7 +208,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         style: TextStyle(
                           fontFamily: 'Vazirmatn',
                           fontSize: 14,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -390,14 +390,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                             )
                           : Text(
                               AfghanDariFormatters.toPersianDigits('${items[idx].$1}'),
-                              style: TextStyle(
-                                fontFamily: 'Vazirmatn',
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: _progressStepIndex == items[idx].$1
-                                    ? const Color(0xFF0E2412)
-                                    : p.textSecondary,
-                              ),
+                                style: TextStyle(
+                                  fontFamily: 'Vazirmatn',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _progressStepIndex == items[idx].$1
+                                      ? const Color(0xFF0E2412)
+                                      : p.textSecondary,
+                                ),
                             ),
                     ),
                     const SizedBox(width: 5),
@@ -407,7 +407,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         fontFamily: 'Vazirmatn',
                         fontSize: 12,
                         fontWeight: _progressStepIndex == items[idx].$1
-                            ? FontWeight.w800
+                            ? FontWeight.w700
                             : _progressStepIndex > items[idx].$1
                                 ? FontWeight.w700
                                 : FontWeight.w500,
@@ -440,7 +440,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: TextStyle(
             fontFamily: 'Vazirmatn',
             fontSize: 36,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w700,
             height: 1.05,
             color: p.textPrimary,
           ),
@@ -452,7 +452,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: TextStyle(
             fontFamily: 'Vazirmatn',
             fontSize: 18,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w700,
             color: p.pistachioInk,
           ),
         ),
@@ -496,7 +496,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: TextStyle(
             fontFamily: 'Vazirmatn',
             fontSize: 24,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w700,
             color: p.textPrimary,
           ),
         ),
@@ -530,7 +530,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 17,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: p.pistachioInk,
                   ),
                 ),
@@ -546,7 +546,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     style: TextStyle(
                       fontFamily: 'JetBrainsMono',
                       fontSize: 19,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: 1.0,
                       color: _subscriberDisplay().isEmpty ? p.textSecondary : p.textPrimary,
                     ),
@@ -577,7 +577,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   fontFamily: 'Vazirmatn',
                   fontSize: 12.5,
                   fontWeight:
-                      activeCarrier == _operators[i].$1 ? FontWeight.w800 : FontWeight.w500,
+                      activeCarrier == _operators[i].$1 ? FontWeight.w700 : FontWeight.w500,
                   color: activeCarrier == _operators[i].$1 ? p.pistachioInk : p.textSecondary,
                 ),
               ),
@@ -623,7 +623,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           style: TextStyle(
             fontFamily: 'Vazirmatn',
             fontSize: 24,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w700,
             color: p.textPrimary,
           ),
         ),
@@ -646,7 +646,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
                   fontSize: 14,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -696,7 +696,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         style: TextStyle(
                           fontFamily: 'Vazirmatn',
                           fontSize: 22,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w700,
                           color: p.textPrimary,
                         ),
                       ),
@@ -731,7 +731,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     style: TextStyle(
                       fontFamily: 'Vazirmatn',
                       fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w700,
                       color: p.pistachioInk,
                     ),
                   ),
@@ -839,7 +839,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             style: TextStyle(
               fontFamily: 'JetBrainsMono',
               fontSize: 22,
-              fontWeight: FontWeight.w900,
+              fontWeight: FontWeight.w700,
               color: p.textPrimary,
             ),
           ),
@@ -854,14 +854,67 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             color: p.textSecondary,
           ),
         ),
+        const SizedBox(height: 16),
+        // Real Bundled Avatar Portrait Picker Strip
+        SizedBox(
+          height: 54,
+          child: Center(
+            child: ListView(
+              shrinkWrap: true,
+              scrollDirection: Axis.horizontal,
+              children: const <String>[
+                'assets/avatars/user-yousef.jpg',
+                'assets/avatars/preset-2.jpg',
+                'assets/avatars/preset-3.jpg',
+                'assets/avatars/preset-4.jpg',
+                'assets/avatars/preset-5.jpg',
+                'assets/avatars/preset-6.jpg',
+              ].map((String assetPath) {
+                final selected = _customAvatarAsset == assetPath;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _customAvatarAsset = assetPath),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: 48,
+                      height: 48,
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: selected ? p.pistachioInk : p.border,
+                          width: selected ? 2.4 : 1.0,
+                        ),
+                      ),
+                      child: ClipOval(
+                        child: Image.asset(assetPath, fit: BoxFit.cover),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
         const SizedBox(height: 14),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
             GestureDetector(
               onTap: () {
+                const gallery = <String>[
+                  'assets/avatars/user-yousef.jpg',
+                  'assets/avatars/preset-2.jpg',
+                  'assets/avatars/preset-3.jpg',
+                  'assets/avatars/preset-4.jpg',
+                  'assets/avatars/preset-5.jpg',
+                  'assets/avatars/preset-6.jpg',
+                ];
+                final currentIdx =
+                    _customAvatarAsset == null ? -1 : gallery.indexOf(_customAvatarAsset!);
                 setState(() {
-                  _customAvatarAsset = 'assets/avatars/user-yousef.jpg';
+                  _customAvatarAsset = gallery[(currentIdx + 1) % gallery.length];
                 });
               },
               child: Container(
@@ -878,7 +931,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   style: TextStyle(
                     fontFamily: 'Vazirmatn',
                     fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     color: p.pistachioInk,
                   ),
                 ),
@@ -902,7 +955,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ],
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 18),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 280),
           child: Text(
@@ -944,7 +997,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             child: Row(
               children: row.map((String key) {
                 if (key.isEmpty) {
-                  return const Expanded(child: SizedBox(height: 46));
+                  return const Expanded(child: SizedBox(height: 48));
                 }
                 if (key == 'back') {
                   return Expanded(
@@ -952,7 +1005,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       onTap: _handleBackspace,
                       borderRadius: BorderRadius.circular(16),
                       child: SizedBox(
-                        height: 46,
+                        height: 48,
                         child: Icon(Icons.backspace_outlined, size: 20, color: p.textPrimary),
                       ),
                     ),
@@ -963,14 +1016,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     onTap: () => _handleDigitTap(key),
                     borderRadius: BorderRadius.circular(16),
                     child: Container(
-                      height: 46,
+                      height: 48,
                       alignment: Alignment.center,
                       child: Text(
                         key,
                         style: TextStyle(
                           fontFamily: 'JetBrainsMono',
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
                           color: p.textPrimary,
                         ),
                       ),

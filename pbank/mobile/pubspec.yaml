@@ -1,7 +1,7 @@
 name: pbank_mobile
 description: "PBank (پی‌بانک — بانک پیشگام | برای پیشگامان) Production Flutter Mobile App (FSD v2.1 + Clean Architecture)"
 publish_to: "none"
-version: 2.0.0+1
+version: 2.0.0+200
 
 environment:
   sdk: ">=3.10.0 <4.0.0"

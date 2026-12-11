@@ -81,6 +81,17 @@ class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
   @override
   Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
     final attempt = (err.requestOptions.extra['retry_attempt'] as int?) ?? 0;
+    final method = err.requestOptions.method.toUpperCase();
+    final isMutating = method == 'POST' || method == 'PUT' || method == 'PATCH' || method == 'DELETE';
+    final hasIdempotencyKey =
+        (err.requestOptions.headers['Idempotency-Key']?.toString().trim().isNotEmpty ?? false);
+
+    // Never retry a mutating banking call without an explicit Idempotency-Key
+    if (isMutating && !hasIdempotencyKey) {
+      handler.next(err);
+      return;
+    }
+
     final isTransient = err.type == DioExceptionType.connectionTimeout ||
         err.type == DioExceptionType.receiveTimeout ||
         err.type == DioExceptionType.connectionError;
@@ -90,6 +101,11 @@ class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
       final jitterMs = _rng.nextInt(180);
       await Future<void>.delayed(Duration(milliseconds: baseMs + jitterMs));
       err.requestOptions.extra['retry_attempt'] = attempt + 1;
+      // Refresh anti-replay timestamp on retry (unless locked to a pre-computed device ECDSA signature)
+      if (!err.requestOptions.headers.containsKey('X-PBank-Device-Sig')) {
+        final refreshedTs = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+        err.requestOptions.headers['X-PBank-Timestamp'] = refreshedTs.toString();
+      }
       try {
         final response = await _dio.fetch<Object?>(err.requestOptions);
         handler.resolve(response);

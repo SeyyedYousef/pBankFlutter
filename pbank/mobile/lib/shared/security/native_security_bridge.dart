@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'native_security_bridge_models.dart';
 import 'native_security_bridge_web.dart'
     if (dart.library.ffi) 'native_security_bridge_io.dart';
+import 'threat_defense_2026.dart';
 
 export 'native_security_bridge_models.dart';
 
@@ -32,6 +33,51 @@ class NativeSecurityBridge {
       // Safe no-op in web / desktop / widget test environments
     } on PlatformException {
       // Safe no-op
+    }
+  }
+
+  /// Queries native Android 15/16 (`MainActivity.kt`) or iOS 18/26 (`AppDelegate.swift`)
+  /// runtime threat signals (screen recording, accessibility automation, active voice call, root/jailbreak).
+  Future<DeviceRuntimeTelemetry> getDeviceSecurityTelemetry() async {
+    try {
+      final raw = await _channel.invokeMapMethod<String, Object?>('getDeviceSecurityTelemetry');
+      if (raw == null) return const DeviceRuntimeTelemetry();
+      return DeviceRuntimeTelemetry(
+        accessibilityAutomationActive: (raw['accessibilityAutomationActive'] as bool?) ?? false,
+        screenSharingOrCastingActive: (raw['screenSharingOrCastingActive'] as bool?) ?? false,
+        overlayTapjackingDetected: (raw['overlayTapjackingDetected'] as bool?) ?? false,
+        wirelessAdbEnabled: (raw['wirelessAdbEnabled'] as bool?) ?? false,
+        isRootedOrHooked: (raw['isRootedOrHooked'] as bool?) ?? false,
+        isEmulatorOrVirtualCamera: (raw['isEmulatorOrVirtualCamera'] as bool?) ?? false,
+        activeVoiceCallInProgress: (raw['activeVoiceCallInProgress'] as bool?) ?? false,
+      );
+    } on MissingPluginException {
+      return const DeviceRuntimeTelemetry();
+    } on PlatformException {
+      return const DeviceRuntimeTelemetry();
+    }
+  }
+
+  /// Copies sensitive banking values (IBAN/OTP/PAN) using Android 13+ `EXTRA_IS_SENSITIVE`
+  /// with auto-wipe or iOS `UIPasteboard` `localOnly: true` + expiration (never leaks over iCloud Handoff).
+  Future<void> copySensitiveToClipboard(
+    String text, {
+    String label = 'PBank',
+    int ttlSeconds = 60,
+  }) async {
+    try {
+      await _channel.invokeMethod<bool>(
+        'copySensitiveToClipboard',
+        <String, Object>{
+          'text': text,
+          'label': label,
+          'ttlSeconds': ttlSeconds.clamp(10, 120),
+        },
+      );
+    } on MissingPluginException {
+      await Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
+    } on PlatformException {
+      await Clipboard.setData(ClipboardData(text: text)).catchError((_) {});
     }
   }
 

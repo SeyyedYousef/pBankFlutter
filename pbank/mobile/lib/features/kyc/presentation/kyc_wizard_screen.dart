@@ -292,17 +292,22 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
           children: steps.map(((int, String) st) {
             final current = activeIdx == st.$1;
             final done = activeIdx > st.$1;
-            return Text(
-              '${AfghanDariFormatters.toPersianDigits('${st.$1}')}. ${st.$2}',
-              style: TextStyle(
-                fontFamily: 'Vazirmatn',
-                fontSize: 11,
-                fontWeight: current ? FontWeight.w900 : FontWeight.w600,
-                color: current
-                    ? p.textPrimary
-                    : done
-                        ? p.pistachioInk
-                        : p.textSecondary,
+            return Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${AfghanDariFormatters.toPersianDigits('${st.$1}')}. ${st.$2}',
+                  style: TextStyle(
+                    fontFamily: 'Vazirmatn',
+                    fontSize: 12,
+                    fontWeight: current ? FontWeight.w700 : FontWeight.w600,
+                    color: current
+                        ? p.textPrimary
+                        : done
+                            ? p.pistachioInk
+                            : p.textSecondary,
+                  ),
+                ),
               ),
             );
           }).toList(),
@@ -341,7 +346,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 16,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -411,7 +416,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                           style: TextStyle(
                             fontFamily: 'Vazirmatn',
                             fontSize: 13,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             color: p.pistachioInk,
                           ),
                         ),
@@ -445,7 +450,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                           style: TextStyle(
                             fontFamily: 'Vazirmatn',
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
                             color: Color(0xFFA8E66B),
                           ),
                         ),
@@ -457,7 +462,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                       style: TextStyle(
                         fontFamily: 'Vazirmatn',
                         fontSize: 21,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w700,
                         color: Colors.white,
                       ),
                     ),
@@ -494,7 +499,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                 style: TextStyle(
                                   fontFamily: 'Vazirmatn',
                                   fontSize: 14.5,
-                                  fontWeight: FontWeight.w800,
+                                  fontWeight: FontWeight.w700,
                                   color: Colors.white70,
                                 ),
                               ),
@@ -519,7 +524,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                 style: TextStyle(
                                   fontFamily: 'Vazirmatn',
                                   fontSize: 15,
-                                  fontWeight: FontWeight.w900,
+                                  fontWeight: FontWeight.w700,
                                   color: Color(0xFFA8E66B),
                                 ),
                               ),
@@ -537,7 +542,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -574,7 +579,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                       style: TextStyle(
                                         fontFamily: 'Vazirmatn',
                                         fontSize: 14.5,
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w700,
                                         color: p.textPrimary,
                                       ),
                                     ),
@@ -676,7 +681,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 22,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -722,7 +727,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                       style: TextStyle(
                                         fontFamily: 'Vazirmatn',
                                         fontSize: 15,
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w700,
                                         color: p.textPrimary,
                                       ),
                                     ),
@@ -843,7 +848,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 19,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -944,7 +949,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
           label,
           style: TextStyle(
             fontFamily: 'Vazirmatn',
-            fontSize: 11.5,
+            fontSize: 12,
             fontWeight: FontWeight.w700,
             color: p.textPrimary,
           ),
@@ -984,7 +989,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                     style: const TextStyle(
                       fontFamily: 'Vazirmatn',
                       fontSize: 16,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w700,
                       color: Colors.white,
                     ),
                   ),
@@ -1102,7 +1107,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                               style: TextStyle(
                                 fontFamily: 'Vazirmatn',
                                 fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
+                                fontWeight: FontWeight.w700,
                                 color: p.pistachioInk,
                               ),
                             ),
@@ -1116,7 +1121,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                               'SHA-256: ${report.sha256Hex.substring(0, 24)}…',
                               style: TextStyle(
                                 fontFamily: 'JetBrainsMono',
-                                fontSize: 11.5,
+                                fontSize: 12,
                                 color: p.textSecondary,
                               ),
                             ),
@@ -1187,7 +1192,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 20,
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -1233,7 +1238,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                       style: TextStyle(
                                         fontFamily: 'Vazirmatn',
                                         fontSize: 14,
-                                        fontWeight: FontWeight.w800,
+                                        fontWeight: FontWeight.w700,
                                         color: p.textPrimary,
                                       ),
                                     ),
@@ -1263,11 +1268,11 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                         });
                                       },
                                 child: Container(
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  height: 44,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
                                   decoration: BoxDecoration(
                                     color: p.subtle,
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
@@ -1279,7 +1284,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                                         style: TextStyle(
                                           fontFamily: 'Vazirmatn',
                                           fontSize: 12,
-                                          fontWeight: FontWeight.w800,
+                                          fontWeight: FontWeight.w700,
                                           color: p.textPrimary,
                                         ),
                                       ),
@@ -1310,7 +1315,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                             style: TextStyle(
                               fontFamily: 'Vazirmatn',
                               fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                               color: p.pistachioInk,
                             ),
                           ),
@@ -1319,7 +1324,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                             style: TextStyle(
                               fontFamily: 'Vazirmatn',
                               fontSize: 13.5,
-                              fontWeight: FontWeight.w900,
+                              fontWeight: FontWeight.w700,
                               color: p.textPrimary,
                             ),
                           ),
@@ -1398,7 +1403,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                   style: TextStyle(
                     fontFamily: 'Vazirmatn',
                     fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: p.textPrimary,
                   ),
                 ),
@@ -1468,7 +1473,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                   style: TextStyle(
                     fontFamily: 'Vazirmatn',
                     fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: p.textPrimary,
                   ),
                 ),
@@ -1521,7 +1526,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                   style: TextStyle(
                     fontFamily: 'Vazirmatn',
                     fontSize: 21,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: p.textPrimary,
                   ),
                 ),
@@ -1547,7 +1552,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                         style: TextStyle(
                           fontFamily: 'Vazirmatn',
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w700,
                           color: p.dangerRed,
                         ),
                       ),
@@ -1644,7 +1649,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
                 style: TextStyle(
                   fontFamily: 'Vazirmatn',
                   fontSize: 14,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   color: p.textPrimary,
                 ),
               ),
@@ -1679,7 +1684,7 @@ class _KycWizardScreenState extends State<KycWizardScreen> {
             style: TextStyle(
               fontFamily: 'Vazirmatn',
               fontSize: 14,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
               color: green ? p.pistachioInk : p.textPrimary,
             ),
           ),

@@ -52,12 +52,18 @@ impl AttestationNonceRegistry {
             expires_at: now + Duration::seconds(120),
             consumed: false,
         };
-        self.nonces.write().await.insert(nonce, record.clone());
+        let mut map = self.nonces.write().await;
+        // Evict expired or consumed entries to prevent unbounded memory growth
+        if map.len() > 2_048 {
+            map.retain(|_, v| !v.consumed && v.expires_at > now);
+        }
+        map.insert(nonce, record.clone());
         record
     }
 
     /// Atomically consumes a challenge nonce (rejects expired or replayed attestations).
     pub async fn consume_nonce(&self, nonce: &str) -> Result<(), &'static str> {
+        let now = Utc::now();
         let mut map = self.nonces.write().await;
         let Some(rec) = map.get_mut(nonce) else {
             return Err("چالش امنیتی دستگاه نامعتبر است");
@@ -65,11 +71,39 @@ impl AttestationNonceRegistry {
         if rec.consumed {
             return Err("این توکن اعتبارسنجی قبلاً استفاده شده است");
         }
-        if Utc::now() > rec.expires_at {
+        if now > rec.expires_at {
+            map.remove(nonce);
             return Err("مهلت اعتبارسنجی دستگاه به پایان رسیده است");
         }
         rec.consumed = true;
         Ok(())
+    }
+}
+
+/// Anti-replay cache tracking seen `(session_id, idempotency_key/jti)` within the replay window.
+#[derive(Clone, Default)]
+pub struct RequestReplayGuard {
+    seen: Arc<RwLock<HashMap<String, i64>>>,
+}
+
+impl RequestReplayGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn register_once(&self, key: &str, ttl_secs: i64) -> bool {
+        let now = Utc::now().timestamp();
+        let mut map = self.seen.write().await;
+        if map.len() > 8_192 {
+            map.retain(|_, exp| *exp > now);
+        }
+        if let Some(&exp) = map.get(key) {
+            if exp > now {
+                return false;
+            }
+        }
+        map.insert(key.to_string(), now + ttl_secs.max(1));
+        true
     }
 }
 
@@ -84,19 +118,45 @@ pub struct SessionTokenClaims {
 #[derive(Clone)]
 pub struct SessionTokenSigner {
     secret: Arc<Vec<u8>>,
+    revoked_sessions: Arc<RwLock<HashMap<Uuid, i64>>>,
 }
 
 impl SessionTokenSigner {
     pub fn new(secret: Vec<u8>) -> Self {
         Self {
             secret: Arc::new(secret),
+            revoked_sessions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     pub fn from_env() -> Self {
-        let raw = std::env::var("PBANK_SESSION_HMAC_SECRET")
-            .unwrap_or_else(|_| "pbank-kabul-core-hmac-256-session-signing-secret-v1".into());
+        let app_env = std::env::var("APP_ENV").unwrap_or_else(|_| "development".into());
+        let raw = match std::env::var("PBANK_SESSION_HMAC_SECRET") {
+            Ok(v) if v.trim().len() >= 32 => v,
+            _ if app_env.eq_ignore_ascii_case("production") => {
+                panic!(
+                    "FATAL: PBANK_SESSION_HMAC_SECRET must be explicitly configured with >= 32 bytes in production"
+                );
+            }
+            _ => "pbank-kabul-core-hmac-256-session-signing-secret-v1".into(),
+        };
         Self::new(raw.into_bytes())
+    }
+
+    /// Revokes a compromised or logged-out session immediately.
+    pub async fn revoke_session(&self, session_id: Uuid, exp_unix: i64) {
+        let now = Utc::now().timestamp();
+        let mut map = self.revoked_sessions.write().await;
+        map.retain(|_, exp| *exp > now);
+        map.insert(session_id, exp_unix.max(now + 60));
+    }
+
+    pub fn is_revoked_sync(&self, session_id: Uuid) -> bool {
+        if let Ok(guard) = self.revoked_sessions.try_read() {
+            let now = Utc::now().timestamp();
+            return guard.get(&session_id).copied().unwrap_or(0) > now;
+        }
+        false
     }
 
     pub fn sign_token(&self, claims: &SessionTokenClaims) -> String {
@@ -129,6 +189,9 @@ impl SessionTokenSigner {
 
         if Utc::now().timestamp() > claims.exp_unix {
             return Err("نشست امنیتی منقضی شده است؛ لطفاً دوباره وارد شوید");
+        }
+        if self.is_revoked_sync(claims.session_id) {
+            return Err("این نشست امنیتی لغو شده است؛ لطفاً دوباره وارد شوید");
         }
         Ok(claims)
     }

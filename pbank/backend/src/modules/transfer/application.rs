@@ -49,10 +49,25 @@ pub struct OutboxDomainEvent {
 
 #[derive(Debug, Error)]
 pub enum TransferError {
+    #[error("انتقال وجه به حساب خودتان مجاز نیست")]
+    SelfTransferForbidden,
+    #[error("یادداشت انتقال نامعتبر یا حاوی نویسه‌های کنترلی غیرمجاز است")]
+    InvalidMemo,
     #[error(transparent)]
     Compliance(#[from] DomainLedgerError),
     #[error(transparent)]
     Ledger(#[from] LedgerEngineError),
+}
+
+fn has_bidi_or_control_chars(input: &str) -> bool {
+    input.chars().any(|c| {
+        let code = c as u32;
+        (c.is_control() && c != '\n' && c != '\t')
+            || (0x202A..=0x202E).contains(&code)
+            || (0x2066..=0x2069).contains(&code)
+            || code == 0x200E
+            || code == 0x200F
+    })
 }
 
 pub struct TransferApplicationService {
@@ -70,6 +85,16 @@ impl TransferApplicationService {
         &self,
         cmd: InitiateTransferCommand,
     ) -> Result<(TransferReceipt, OutboxDomainEvent), TransferError> {
+        if cmd.sender_user_id == cmd.recipient_user_id
+            || cmd.sender_tb_account_id == cmd.recipient_tb_account_id
+        {
+            return Err(TransferError::SelfTransferForbidden);
+        }
+        let clean_memo = cmd.memo.trim();
+        if clean_memo.chars().count() > 140 || has_bidi_or_control_chars(clean_memo) {
+            return Err(TransferError::InvalidMemo);
+        }
+
         let money = AfnMoney::from_afn(cmd.amount_afn)?;
         let aml = evaluate_transfer_compliance(money, cmd.compliance_ctx)?;
 

@@ -272,7 +272,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                         style: TextStyle(
                                           fontFamily: 'Vazirmatn',
                                           fontSize: 14,
-                                          fontWeight: FontWeight.w900,
+                                          fontWeight: FontWeight.w700,
                                           color: Color(0xFFF3F5F2),
                                         ),
                                       ),
@@ -316,7 +316,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                           style: const TextStyle(
                                             fontFamily: 'Vazirmatn',
                                             fontSize: 11,
-                                            fontWeight: FontWeight.w800,
+                                            fontWeight: FontWeight.w700,
                                             color: Color(0xFFA3E063),
                                           ),
                                         ),
@@ -347,7 +347,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                             style: const TextStyle(
                                               fontFamily: 'Vazirmatn',
                                               fontSize: 11.5,
-                                              fontWeight: FontWeight.w800,
+                                              fontWeight: FontWeight.w700,
                                               color: Color(0xFFF3F5F2),
                                             ),
                                           ),
@@ -393,7 +393,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                             style: TextStyle(
                                               fontFamily: 'Vazirmatn',
                                               fontSize: 10,
-                                              fontWeight: FontWeight.w800,
+                                              fontWeight: FontWeight.w700,
                                               color: Color(0xFFA3E063),
                                             ),
                                           ),
@@ -421,7 +421,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                           style: TextStyle(
                             fontFamily: 'Vazirmatn',
                             fontSize: 20,
-                            fontWeight: FontWeight.w900,
+                            fontWeight: FontWeight.w700,
                             color: Color(0xFFF3F5F2),
                           ),
                         ),
@@ -508,7 +508,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                                 style: const TextStyle(
                                                   fontFamily: 'PlusJakartaSans',
                                                   fontSize: 18,
-                                                  fontWeight: FontWeight.w800,
+                                                  fontWeight: FontWeight.w700,
                                                   color: Color(0xFFF3F5F2),
                                                 ),
                                               ),
@@ -543,7 +543,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                                           style: TextStyle(
                                             fontFamily: 'PlusJakartaSans',
                                             fontSize: 18,
-                                            fontWeight: FontWeight.w800,
+                                            fontWeight: FontWeight.w700,
                                             color: Color(0xFFF3F5F2),
                                           ),
                                         ),
@@ -603,7 +603,7 @@ class _PBankSecurityLockScreenState extends State<PBankSecurityLockScreen> {
                         style: TextStyle(
                           fontFamily: 'Vazirmatn',
                           fontSize: 14,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),

@@ -1,0 +1,7 @@
+# Copy this file to `android/key.properties` (never commit `key.properties` or `.jks` to Git)
+# Generate your upload keystore once with:
+# keytool -genkey -v -keystore pbank-upload-keystore.jks -keyalg RSA -keysize 4096 -validity 10000 -alias pbank_release
+storePassword=CHANGE_ME_STRONG_STORE_PASSWORD
+keyPassword=CHANGE_ME_STRONG_KEY_PASSWORD
+keyAlias=pbank_release
+storeFile=/absolute/path/to/pbank-upload-keystore.jks

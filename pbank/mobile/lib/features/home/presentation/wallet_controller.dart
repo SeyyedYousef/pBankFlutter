@@ -1,13 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../entities/banking_models.dart';
+import '../../../shared/algorithms/fintech_innovations_2026.dart';
 import '../../../shared/database/encrypted_db.dart';
 import '../../../shared/network/api_client.dart';
 import '../../../shared/network/offline_sync_engine.dart';
+import '../../../shared/security/afghan_banking_compliance.dart';
+import '../../../shared/security/banking_security_guard.dart';
 import '../../../shared/security/certificate_pinning_interceptor.dart';
+import '../../../shared/security/threat_defense_2026.dart';
+import '../../transfer/domain/transfer_usecase.dart';
 
 /// Production Reactive State for PBank Mobile (`AFN` Core Ledger, Real Contacts, Meters & Physical Card).
 class PBankWalletState {
@@ -25,13 +31,31 @@ class PBankWalletState {
     this.biometricUnlockEnabled = true,
     this.screenshotProtectionEnabled = true,
     this.isCardLinked = false,
+    this.cardStatus = 'not_issued',
     this.cardColor = 'pistachio',
     this.cardSerial = '',
     this.cardNumber = '',
     this.cardFrozen = false,
     this.cardAtmEnabled = true,
     this.cardPosNfcEnabled = true,
+    this.cardNfcTapEnabled = true,
+    this.cardOnlineEnabled = true,
+    this.cardAtmLimitK = 50,
+    this.cardPosLimitK = 150,
     this.cardOnlineLimitK = 100,
+    this.cardPinBlockHex = '',
+    this.cardPinWrongTries = 0,
+    this.cardAtc = 1,
+    this.cardDeliveryAddress = '',
+    this.cardOrderTrackingCode = '',
+    this.cardOrderHandoverPin = '',
+    this.hasVirtualCard = false,
+    this.cardIssuedCount = 0,
+    this.cardAtmSpentTodayAfn = 0,
+    this.cardPosSpentTodayAfn = 0,
+    this.cardOnlineSpentTodayAfn = 0,
+    this.consumedCardQrTokens = const <String>[],
+    this.disputedCardTxIds = const <String>[],
   });
 
   final WalletAccountEntity wallet;
@@ -47,15 +71,33 @@ class PBankWalletState {
   final bool biometricUnlockEnabled;
   final bool screenshotProtectionEnabled;
 
-  // Persisted Physical PBank Card State
+  // Persisted Physical PBank White Card Lifecycle State
   final bool isCardLinked;
+  final String cardStatus;
   final String cardColor;
   final String cardSerial;
   final String cardNumber;
   final bool cardFrozen;
   final bool cardAtmEnabled;
   final bool cardPosNfcEnabled;
+  final bool cardNfcTapEnabled;
+  final bool cardOnlineEnabled;
+  final int cardAtmLimitK;
+  final int cardPosLimitK;
   final int cardOnlineLimitK;
+  final String cardPinBlockHex;
+  final int cardPinWrongTries;
+  final int cardAtc;
+  final String cardDeliveryAddress;
+  final String cardOrderTrackingCode;
+  final String cardOrderHandoverPin;
+  final bool hasVirtualCard;
+  final int cardIssuedCount;
+  final int cardAtmSpentTodayAfn;
+  final int cardPosSpentTodayAfn;
+  final int cardOnlineSpentTodayAfn;
+  final List<String> consumedCardQrTokens;
+  final List<String> disputedCardTxIds;
 
   PBankWalletState copyWith({
     WalletAccountEntity? wallet,
@@ -71,13 +113,31 @@ class PBankWalletState {
     bool? biometricUnlockEnabled,
     bool? screenshotProtectionEnabled,
     bool? isCardLinked,
+    String? cardStatus,
     String? cardColor,
     String? cardSerial,
     String? cardNumber,
     bool? cardFrozen,
     bool? cardAtmEnabled,
     bool? cardPosNfcEnabled,
+    bool? cardNfcTapEnabled,
+    bool? cardOnlineEnabled,
+    int? cardAtmLimitK,
+    int? cardPosLimitK,
     int? cardOnlineLimitK,
+    String? cardPinBlockHex,
+    int? cardPinWrongTries,
+    int? cardAtc,
+    String? cardDeliveryAddress,
+    String? cardOrderTrackingCode,
+    String? cardOrderHandoverPin,
+    bool? hasVirtualCard,
+    int? cardIssuedCount,
+    int? cardAtmSpentTodayAfn,
+    int? cardPosSpentTodayAfn,
+    int? cardOnlineSpentTodayAfn,
+    List<String>? consumedCardQrTokens,
+    List<String>? disputedCardTxIds,
   }) {
     return PBankWalletState(
       wallet: wallet ?? this.wallet,
@@ -94,31 +154,272 @@ class PBankWalletState {
       screenshotProtectionEnabled:
           screenshotProtectionEnabled ?? this.screenshotProtectionEnabled,
       isCardLinked: isCardLinked ?? this.isCardLinked,
+      cardStatus: cardStatus ?? this.cardStatus,
       cardColor: cardColor ?? this.cardColor,
       cardSerial: cardSerial ?? this.cardSerial,
       cardNumber: cardNumber ?? this.cardNumber,
       cardFrozen: cardFrozen ?? this.cardFrozen,
       cardAtmEnabled: cardAtmEnabled ?? this.cardAtmEnabled,
       cardPosNfcEnabled: cardPosNfcEnabled ?? this.cardPosNfcEnabled,
+      cardNfcTapEnabled: cardNfcTapEnabled ?? this.cardNfcTapEnabled,
+      cardOnlineEnabled: cardOnlineEnabled ?? this.cardOnlineEnabled,
+      cardAtmLimitK: cardAtmLimitK ?? this.cardAtmLimitK,
+      cardPosLimitK: cardPosLimitK ?? this.cardPosLimitK,
       cardOnlineLimitK: cardOnlineLimitK ?? this.cardOnlineLimitK,
+      cardPinBlockHex: cardPinBlockHex ?? this.cardPinBlockHex,
+      cardPinWrongTries: cardPinWrongTries ?? this.cardPinWrongTries,
+      cardAtc: cardAtc ?? this.cardAtc,
+      cardDeliveryAddress: cardDeliveryAddress ?? this.cardDeliveryAddress,
+      cardOrderTrackingCode: cardOrderTrackingCode ?? this.cardOrderTrackingCode,
+      cardOrderHandoverPin: cardOrderHandoverPin ?? this.cardOrderHandoverPin,
+      hasVirtualCard: hasVirtualCard ?? this.hasVirtualCard,
+      cardIssuedCount: cardIssuedCount ?? this.cardIssuedCount,
+      cardAtmSpentTodayAfn: cardAtmSpentTodayAfn ?? this.cardAtmSpentTodayAfn,
+      cardPosSpentTodayAfn: cardPosSpentTodayAfn ?? this.cardPosSpentTodayAfn,
+      cardOnlineSpentTodayAfn: cardOnlineSpentTodayAfn ?? this.cardOnlineSpentTodayAfn,
+      consumedCardQrTokens: consumedCardQrTokens ?? this.consumedCardQrTokens,
+      disputedCardTxIds: disputedCardTxIds ?? this.disputedCardTxIds,
     );
   }
 }
 
 class PBankWalletController extends Notifier<PBankWalletState> {
+  static const int _maxSingleDepositAfn = 50000000;
+  static const ValidateP2PTransferUseCase _transferValidator = ValidateP2PTransferUseCase();
+
   Timer? _undoTicker;
   PBankLocalDatabase? _localDb;
+  int _txSequence = 0;
+  String? _firstSendAttributedTxId;
+  final AntiDoubleSpendIdempotencyGuard _idempotencyGuard = AntiDoubleSpendIdempotencyGuard();
+  final CredentialVelocityLimiter _credentialVelocityLimiter = CredentialVelocityLimiter();
+  final List<({int amountAfn, DateTime timestampUtc})> _recentInboundLedger =
+      <({int amountAfn, DateTime timestampUtc})>[];
+  final List<({int amountAfn, DateTime timestampUtc})> _recentOutboundLedger =
+      <({int amountAfn, DateTime timestampUtc})>[];
+  DateTime? _simSwapOrNewDeviceAtUtc;
+  int _spentDuringCoolingOffAfn = 0;
+  bool _duressSessionActive = false;
+  String? _lastSecurityWarningDari;
+
+  String? get lastSecurityWarningDari => _lastSecurityWarningDari;
+  bool get isDuressSessionActive => _duressSessionActive;
+  CredentialVelocityLimiter get credentialVelocityLimiter => _credentialVelocityLimiter;
+
+  void registerNewDeviceOrSimSwap({DateTime? atUtc}) {
+    _simSwapOrNewDeviceAtUtc = (atUtc ?? DateTime.now()).toUtc();
+    _spentDuringCoolingOffAfn = 0;
+  }
+
+  void clearNewDeviceCoolingOff() {
+    _simSwapOrNewDeviceAtUtc = null;
+    _spentDuringCoolingOffAfn = 0;
+  }
+
+  void setDuressSessionActive(bool active) {
+    _duressSessionActive = active;
+  }
+
+  ClipboardIntegrityVerdict verifyPastedTransferTarget({
+    required String pastedText,
+    String? expectedCopyDigest,
+  }) {
+    final verdict = ThreatDefense2026Engine.verifyClipboardPaste(
+      pastedText: pastedText,
+      expectedCopyDigest: expectedCopyDigest,
+    );
+    if (!verdict.safe) {
+      _lastSecurityWarningDari = verdict.warningDari;
+    }
+    return verdict;
+  }
+
+  ({
+    bool allowed,
+    bool requiresStepUp,
+    FintracaComplianceVerdict compliance,
+    RuntimeThreatVerdict runtime,
+    MuleAndCoolingOffVerdict mule,
+    ShariahAuditVerdict shariah,
+    String? messageDari,
+  }) evaluateTransferPreFlight({
+    required int amountAfn,
+    required String recipientName,
+    required String recipientAlias,
+    bool recipientIsNew = false,
+    bool isInternationalRemittance = false,
+    bool eddApproved = false,
+    DeviceRuntimeTelemetry telemetry = const DeviceRuntimeTelemetry(),
+    DateTime? nowUtc,
+  }) {
+    final ts = (nowUtc ?? DateTime.now()).toUtc();
+    final tierLevel = switch (state.wallet.kycTier) {
+      DabKycTierEntity.tier1Basic => 1,
+      DabKycTierEntity.tier2Verified => 2,
+      DabKycTierEntity.tier3Platinum => 3,
+    };
+    final recent24h = _recentOutboundLedger
+        .map((({int amountAfn, DateTime timestampUtc}) e) =>
+            (amountAfn: e.amountAfn, timestamp: e.timestampUtc))
+        .toList();
+    final compliance = AfghanBankingComplianceEngine.evaluateTransactionCompliance(
+      amountAfn: amountAfn,
+      kycTierLevel: tierLevel,
+      counterpartyName: recipientName,
+      counterpartyAlias: recipientAlias,
+      isInternationalRemittance: isInternationalRemittance,
+      eddApproved: eddApproved,
+      recent24hOutbound: recent24h,
+      nowUtc: ts,
+    );
+    final shariah = AfghanBankingComplianceEngine.auditShariahCompliance(
+      contract: AfghanShariaContract.hawalah,
+      principalAfn: amountAfn,
+    );
+    final runtime = ThreatDefense2026Engine.evaluateDeviceRuntime(
+      telemetry: telemetry,
+      amountAfn: amountAfn,
+      recipientIsNew: recipientIsNew,
+    );
+    final burstCutoff = ts.subtract(ThreatDefense2026Engine.muleBurstWindow);
+    final recentOutBurst = _recentOutboundLedger
+        .where((e) => !e.timestampUtc.isBefore(burstCutoff))
+        .fold<int>(0, (int s, e) => s + e.amountAfn);
+    final mule = ThreatDefense2026Engine.evaluateMuleAndCoolingOff(
+      amountAfn: amountAfn,
+      recipientIsNew: recipientIsNew,
+      nowUtc: ts,
+      simSwapOrNewDeviceBoundAtUtc: _simSwapOrNewDeviceAtUtc,
+      spentSinceNewDeviceAfn: _spentDuringCoolingOffAfn,
+      recentInbounds: _recentInboundLedger,
+      recentOutboundInBurstWindowAfn: recentOutBurst,
+    );
+
+    if (!shariah.compliant) {
+      return (
+        allowed: false,
+        requiresStepUp: false,
+        compliance: compliance,
+        runtime: runtime,
+        mule: mule,
+        shariah: shariah,
+        messageDari: shariah.reasonDari,
+      );
+    }
+    if (!compliance.allowed) {
+      return (
+        allowed: false,
+        requiresStepUp: false,
+        compliance: compliance,
+        runtime: runtime,
+        mule: mule,
+        shariah: shariah,
+        messageDari: compliance.reasonDari,
+      );
+    }
+    if (runtime.isBlocked) {
+      return (
+        allowed: false,
+        requiresStepUp: false,
+        compliance: compliance,
+        runtime: runtime,
+        mule: mule,
+        shariah: shariah,
+        messageDari: runtime.warningDari,
+      );
+    }
+    if (mule.isBlocked) {
+      return (
+        allowed: false,
+        requiresStepUp: false,
+        compliance: compliance,
+        runtime: runtime,
+        mule: mule,
+        shariah: shariah,
+        messageDari: mule.reasonDari,
+      );
+    }
+    if (_duressSessionActive && amountAfn > ThreatDefense2026Engine.duressSilentOutflowCapAfn) {
+      return (
+        allowed: false,
+        requiresStepUp: false,
+        compliance: compliance,
+        runtime: runtime,
+        mule: mule,
+        shariah: shariah,
+        messageDari: 'سقف تراکنش این نشست برای حفاظت از موجودی شما محدود شده است.',
+      );
+    }
+    final historicalOutAmounts = _recentOutboundLedger
+        .map((({int amountAfn, DateTime timestampUtc}) e) => e.amountAfn)
+        .toList();
+    final madVerdict = ModifiedZScoreMadFraudEngine.evaluateAmountAnomaly(
+      candidateAmountAfn: amountAfn,
+      historicalOutboundAfn: historicalOutAmounts,
+    );
+    final stepUp = runtime.requiresStepUp ||
+        mule.action == ThreatDecisionAction.stepUpBiometricWithWarning ||
+        madVerdict.isAnomalousSpike;
+    return (
+      allowed: true,
+      requiresStepUp: stepUp,
+      compliance: compliance,
+      runtime: runtime,
+      mule: mule,
+      shariah: shariah,
+      messageDari: runtime.warningDari ??
+          mule.reasonDari ??
+          (madVerdict.isAnomalousSpike ? madVerdict.labelDari : null),
+    );
+  }
+
+  String _nextUniqueId(String prefix, int nowMs) {
+    _txSequence += 1;
+    return '$prefix-$nowMs-$_txSequence';
+  }
+
+  String _nextVerhoeffRefCode(int nowMs) {
+    return VerhoeffD5CheckDigitEngine.formatVerhoeffReceiptCode(nowMs + _txSequence);
+  }
+
+  static const String _envApiBaseUrl = String.fromEnvironment(
+    'PBANK_API_BASE_URL',
+    defaultValue: 'https://api.pbank.af',
+  );
+  static const String _envPrimarySpkiPin = String.fromEnvironment(
+    'PBANK_PRIMARY_SPKI_PIN',
+    defaultValue: '',
+  );
+  static const String _envBackupSpkiPin = String.fromEnvironment(
+    'PBANK_BACKUP_SPKI_PIN',
+    defaultValue: '',
+  );
+
   late final PBankApiClient _apiClient = PBankApiClient(
-    baseUrl: 'https://api.pbank.af',
+    baseUrl: _envApiBaseUrl,
     pinnedSpkiSha256Base64: <String>{
-      SpkiPinningConfig.productionPBank2026.primarySpkiSha256Base64,
-      SpkiPinningConfig.productionPBank2026.backupSpkiSha256Base64,
+      _envPrimarySpkiPin.isNotEmpty
+          ? _envPrimarySpkiPin
+          : SpkiPinningConfig.productionPBank2026.primarySpkiSha256Base64,
+      _envBackupSpkiPin.isNotEmpty
+          ? _envBackupSpkiPin
+          : SpkiPinningConfig.productionPBank2026.backupSpkiSha256Base64,
     },
   );
   late final OfflineSyncEngine _syncEngine = OfflineSyncEngine(
     transport: (String endpoint, String idemKey, Map<String, Object?> payload) async {
       try {
-        await _apiClient.client.post<Map<String, Object?>>(endpoint, data: payload);
+        final tsSecs = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+        await _apiClient.client.post<Map<String, Object?>>(
+          endpoint,
+          data: payload,
+          options: Options(
+            headers: <String, Object>{
+              'Idempotency-Key': idemKey,
+              'X-PBank-Timestamp': tsSecs.toString(),
+            },
+          ),
+        );
         return true;
       } catch (_) {
         return false;
@@ -151,11 +452,37 @@ class PBankWalletController extends Notifier<PBankWalletState> {
           'pbankAlias': next.wallet.pbankAlias,
           'phone': next.wallet.phone,
           'bioDari': next.wallet.bioDari,
+          'kycTier': next.wallet.kycTier.name,
+          'kycStatus': next.wallet.kycStatus,
+          'kycNfcChipVerified': next.wallet.kycNfcChipVerified,
+          'kycLivenessVerified': next.wallet.kycLivenessVerified,
+          'kycVerifiedAtSolar': next.wallet.kycVerifiedAtSolar,
+          'kycBranchBookingCode': next.wallet.kycBranchBookingCode,
+          'kycBranchNameDari': next.wallet.kycBranchNameDari,
+          'kycBranchSlotDari': next.wallet.kycBranchSlotDari,
+          'kycBranchHandoverPin': next.wallet.kycBranchHandoverPin,
           'isCardLinked': next.isCardLinked,
+          'cardStatus': next.cardStatus,
           'cardColor': next.cardColor,
           'cardSerial': next.cardSerial,
           'cardNumber': next.cardNumber,
           'cardFrozen': next.cardFrozen,
+          'cardOnlineEnabled': next.cardOnlineEnabled,
+          'cardNfcTapEnabled': next.cardNfcTapEnabled,
+          'cardAtmLimitK': next.cardAtmLimitK,
+          'cardPosLimitK': next.cardPosLimitK,
+          'cardOnlineLimitK': next.cardOnlineLimitK,
+          'cardPinWrongTries': next.cardPinWrongTries,
+          'cardAtc': next.cardAtc,
+          'cardDeliveryAddress': next.cardDeliveryAddress,
+          'cardOrderTrackingCode': next.cardOrderTrackingCode,
+          'cardOrderHandoverPin': next.cardOrderHandoverPin,
+          'hasVirtualCard': next.hasVirtualCard,
+          'cardIssuedCount': next.cardIssuedCount,
+          'cardAtmSpentTodayAfn': next.cardAtmSpentTodayAfn,
+          'cardPosSpentTodayAfn': next.cardPosSpentTodayAfn,
+          'cardOnlineSpentTodayAfn': next.cardOnlineSpentTodayAfn,
+          'consumedCardQrTokens': next.consumedCardQrTokens,
         }),
       );
     } catch (_) {
@@ -247,7 +574,117 @@ class PBankWalletController extends Notifier<PBankWalletState> {
         kycStatus: 'verified',
       ),
       transactions: <TransactionRecordEntity>[],
-      beneficiaries: <BeneficiaryEntity>[],
+      beneficiaries: <BeneficiaryEntity>[
+        BeneficiaryEntity(
+          id: 'ben-phonebook-1',
+          nameDari: 'احمد ولی قاسمی',
+          username: 'ahmad_qasemi',
+          phone: '0799 241 890',
+          cityDari: 'کابل',
+          isPBankMember: true,
+          interactionScore: 240,
+          lastInteractionAt: 1740000005000,
+          isFavorite: true,
+          isOnline: true,
+          lastSeenDari: 'عضو پی‌بانک',
+          avatarAsset: 'assets/avatars/contact-ahmad.jpg',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-2',
+          nameDari: 'مریم رحیمی',
+          username: 'maryam_rahimi',
+          phone: '0788 412 055',
+          cityDari: 'هرات',
+          isPBankMember: true,
+          interactionScore: 220,
+          lastInteractionAt: 1740000004000,
+          isFavorite: true,
+          isOnline: true,
+          lastSeenDari: 'عضو پی‌بانک',
+          avatarAsset: 'assets/avatars/contact-maryam.jpg',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-3',
+          nameDari: 'نصیر احمدی',
+          username: 'nasir_ahmadi',
+          phone: '0700 631 420',
+          cityDari: 'مزارشریف',
+          isPBankMember: true,
+          interactionScore: 200,
+          lastInteractionAt: 1740000003000,
+          isFavorite: true,
+          isOnline: false,
+          lastSeenDari: 'عضو پی‌بانک',
+          avatarAsset: 'assets/avatars/contact-nasir.jpg',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-4',
+          nameDari: 'فرهاد نادری',
+          username: 'farhad_naderi',
+          phone: '0774 190 822',
+          cityDari: 'کابل',
+          isPBankMember: true,
+          interactionScore: 185,
+          lastInteractionAt: 1740000002000,
+          isFavorite: true,
+          isOnline: true,
+          lastSeenDari: 'عضو پی‌بانک',
+          avatarAsset: 'assets/avatars/contact-farhad.jpg',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-5',
+          nameDari: 'سارا حسینی',
+          username: 'sara_hosseini',
+          phone: '0744 318 900',
+          cityDari: 'هرات',
+          isPBankMember: true,
+          interactionScore: 170,
+          lastInteractionAt: 1740000001000,
+          isFavorite: false,
+          isOnline: true,
+          lastSeenDari: 'عضو پی‌بانک',
+          avatarAsset: 'assets/avatars/contact-sara.jpg',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-6',
+          nameDari: 'حامد بارکزی',
+          username: null,
+          phone: '0798 512 340',
+          cityDari: 'قندهار',
+          isPBankMember: false,
+          interactionScore: 60,
+          lastInteractionAt: 1739000000000,
+          isFavorite: false,
+          isOnline: false,
+          lastSeenDari: 'در پی‌بانک نیست',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-7',
+          nameDari: 'زینب نوری',
+          username: null,
+          phone: '0786 304 119',
+          cityDari: 'کابل',
+          isPBankMember: false,
+          interactionScore: 50,
+          lastInteractionAt: 1738000000000,
+          isFavorite: false,
+          isOnline: false,
+          lastSeenDari: 'در پی‌بانک نیست',
+        ),
+        BeneficiaryEntity(
+          id: 'ben-phonebook-8',
+          nameDari: 'تمیم صافی',
+          username: null,
+          phone: '0707 842 610',
+          cityDari: 'ننگرهار',
+          isPBankMember: false,
+          interactionScore: 40,
+          lastInteractionAt: 1737000000000,
+          isFavorite: false,
+          isOnline: false,
+          lastSeenDari: 'در پی‌بانک نیست',
+        ),
+      ],
       breshnaMeters: <BreshnaMeterEntity>[],
       bundles: <TelecomBundleEntity>[
         TelecomBundleEntity(
@@ -328,15 +765,18 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     String methodTitleDari = 'شارژ مستقیم با کارت AfPay',
     String sourceMask = 'AfPay ••••',
   }) {
-    if (amountAfn <= 0) return;
+    if (amountAfn <= 0 || amountAfn > _maxSingleDepositAfn) return;
+    if (state.wallet.balanceAfn > 900000000 - amountAfn) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
-    final refCode = 'PB-${(nowMs % 900000) + 100000}';
+    final refCode = _nextVerhoeffRefCode(nowMs);
+    final cleanMethod = sanitizeBankingText(methodTitleDari, maxLength: 64);
+    final cleanMask = sanitizeBankingText(sourceMask, maxLength: 40);
 
     final payload = <String, Object?>{
       'amount_afn': amountAfn,
-      'method': methodTitleDari,
-      'source': sourceMask,
+      'method': cleanMethod,
+      'source': cleanMask,
     };
     final idem = _syncEngine.enqueue(endpoint: '/v1/ledger/topup', payload: payload);
     _localDb?.enqueueOfflineMutation(
@@ -346,9 +786,9 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     );
 
     final tx = TransactionRecordEntity(
-      id: 'tx-topup-acc-$nowMs',
-      counterpartyName: methodTitleDari,
-      counterpartyAlias: sourceMask,
+      id: _nextUniqueId('tx-topup-acc', nowMs),
+      counterpartyName: cleanMethod.isEmpty ? 'شارژ مستقیم حساب' : cleanMethod,
+      counterpartyAlias: cleanMask,
       amountAfn: amountAfn,
       isInbound: true,
       status: TransferPhaseStatus.posted,
@@ -369,6 +809,7 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       ),
       transactions: <TransactionRecordEntity>[tx, ...state.transactions],
     );
+    _recentInboundLedger.add((amountAfn: amountAfn, timestampUtc: DateTime.now().toUtc()));
     state = nextState;
     _persistSnapshot(nextState);
   }
@@ -393,17 +834,74 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     String recipientName = 'گیرنده پی‌بانک',
     String recipientAlias = '@pioneer',
     String memoDari = '',
+    String? idempotencyKey,
+    DeviceRuntimeTelemetry telemetry = const DeviceRuntimeTelemetry(),
+    bool isInternationalRemittance = false,
+    bool eddApproved = false,
+    String? giftEnvelopeId,
+    String? giftNoteDari,
   }) {
+    _lastSecurityWarningDari = null;
+    final validation = _transferValidator.execute(
+      sender: state.wallet,
+      recipientHandleOrPhone: recipientAlias,
+      amountAfn: amountAfn,
+      memoDari: memoDari,
+    );
+    if (!validation.isValid) {
+      _lastSecurityWarningDari = validation.errorDari;
+      return '';
+    }
+
+    final cleanName = sanitizeBankingText(recipientName, maxLength: 64);
+    final cleanAlias = sanitizeBankingText(recipientAlias, maxLength: 48);
+    final cleanMemo = sanitizeBankingText(memoDari, maxLength: 140);
+
+    final preFlight = evaluateTransferPreFlight(
+      amountAfn: amountAfn,
+      recipientName: cleanName,
+      recipientAlias: cleanAlias,
+      isInternationalRemittance: isInternationalRemittance,
+      eddApproved: eddApproved,
+      telemetry: telemetry,
+    );
+    if (!preFlight.allowed) {
+      _lastSecurityWarningDari = preFlight.messageDari;
+      return '';
+    }
+    if (preFlight.requiresStepUp) {
+      _lastSecurityWarningDari = preFlight.messageDari;
+    }
+
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final effectiveKey = idempotencyKey ?? _nextUniqueId('idem-tr', nowMs);
+    final fingerprint = AntiDoubleSpendIdempotencyGuard.computeFingerprint(
+      action: 'p2p_transfer',
+      target: cleanAlias,
+      amountAfn: amountAfn,
+      extra: cleanMemo,
+    );
+    final gate = _idempotencyGuard.tryAcquire(
+      idempotencyKey: effectiveKey,
+      fingerprint: fingerprint,
+    );
+    if (!gate.isAllowed) {
+      return gate.existingTransactionId ?? '';
+    }
+
     final clock = _currentClockDari();
-    final txId = 'tx-$nowMs';
-    final refCode = 'PB-${(nowMs % 900000) + 100000}';
+    final txId = _nextUniqueId('tx', nowMs);
+    final refCode = _nextVerhoeffRefCode(nowMs);
     final payload = <String, Object?>{
-      'recipient_alias': recipientAlias,
+      'recipient_alias': cleanAlias,
       'amount_afn': amountAfn,
-      'memo': memoDari,
+      'memo': cleanMemo,
     };
-    final idem = _syncEngine.enqueue(endpoint: '/v1/transfers', payload: payload);
+    final idem = _syncEngine.enqueue(
+      endpoint: '/v1/transfers',
+      payload: payload,
+      explicitIdempotencyKey: effectiveKey,
+    );
     _localDb?.enqueueOfflineMutation(
       idempotencyKey: idem,
       endpoint: '/v1/transfers',
@@ -412,9 +910,9 @@ class PBankWalletController extends Notifier<PBankWalletState> {
 
     var matchedExisting = false;
     final updatedBeneficiaries = state.beneficiaries.map((BeneficiaryEntity b) {
-      if (b.username == recipientAlias ||
-          b.phone == recipientAlias ||
-          b.nameDari == recipientName) {
+      if (b.username == cleanAlias ||
+          b.phone == cleanAlias ||
+          b.nameDari == cleanName) {
         matchedExisting = true;
         return b.copyWith(
           isFavorite: true,
@@ -425,14 +923,13 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       return b;
     }).toList();
 
-    if (!matchedExisting && recipientName.trim().isNotEmpty) {
-      final cleanAlias = recipientAlias.trim();
+    if (!matchedExisting && cleanName.isNotEmpty) {
       final isHandle = cleanAlias.startsWith('@');
       updatedBeneficiaries.insert(
         0,
         BeneficiaryEntity(
-          id: 'ben-$nowMs',
-          nameDari: recipientName.trim(),
+          id: _nextUniqueId('ben', nowMs),
+          nameDari: cleanName,
           username: isHandle ? cleanAlias.substring(1) : null,
           phone: isHandle ? '' : cleanAlias,
           cityDari: 'پی‌بانک',
@@ -446,34 +943,50 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       );
     }
 
+    var completedFirstSendHere = false;
     final updatedMissions = state.rewards.missions.map((BankingMissionEntity m) {
       if (m.id == 'first_send' && !m.isCompleted) {
+        completedFirstSendHere = true;
         return m.copyWith(isCompleted: true);
       }
       return m;
     }).toList();
+    if (completedFirstSendHere) {
+      _firstSendAttributedTxId = txId;
+    }
+
+    final isSenderPremium =
+        state.wallet.isPremium && state.premium.goldenReceiptEnabled;
+    final cleanGiftNote = giftNoteDari == null
+        ? null
+        : sanitizeBankingText(giftNoteDari, maxLength: 120);
 
     final newTx = TransactionRecordEntity(
       id: txId,
-      counterpartyName: recipientName,
-      counterpartyAlias: recipientAlias,
+      counterpartyName: cleanName.isEmpty ? 'گیرنده پی‌بانک' : cleanName,
+      counterpartyAlias: cleanAlias,
       amountAfn: amountAfn,
       isInbound: false,
       status: TransferPhaseStatus.pendingUndoWindow,
       isSeenByRecipient: false,
       isVerifiedRecipient: true,
-      solarDateLabel: 'امروز · $clock',
+      solarDateLabel: 'امروز — $clock',
       undoRemainingSeconds: 10,
       referenceCode: refCode,
-      memoDari: memoDari.isEmpty ? 'انتقال فوری پول بدون کارمزد' : memoDari,
+      memoDari: cleanMemo.isEmpty ? 'انتقال فوری پول بدون کارمزد' : cleanMemo,
       shariaContract: ShariaContractKind.hawala,
       shariaLabelDari: 'انتقال فوری داخلی',
       readTimeDari: clock,
+      issuerIsPremium: isSenderPremium,
+      issuerReceiptThemeId: isSenderPremium ? state.premium.receiptThemeId : '',
+      issuerAuraColorId: isSenderPremium ? state.premium.auraColorId : '',
+      giftEnvelopeId: isSenderPremium ? giftEnvelopeId : null,
+      giftNoteDari: isSenderPremium ? cleanGiftNote : null,
     );
 
     final nextState = state.copyWith(
       wallet: state.wallet.copyWith(
-        balanceAfn: (state.wallet.balanceAfn - amountAfn).clamp(0, 999999999),
+        balanceAfn: state.wallet.balanceAfn - amountAfn,
         monthlySpentAfn: state.wallet.monthlySpentAfn + amountAfn,
       ),
       beneficiaries: updatedBeneficiaries,
@@ -483,6 +996,15 @@ class PBankWalletController extends Notifier<PBankWalletState> {
         missions: updatedMissions,
       ),
     );
+    _idempotencyGuard.commit(
+      idempotencyKey: effectiveKey,
+      fingerprint: fingerprint,
+      transactionId: txId,
+    );
+    _recentOutboundLedger.add((amountAfn: amountAfn, timestampUtc: DateTime.now().toUtc()));
+    if (_simSwapOrNewDeviceAtUtc != null) {
+      _spentDuringCoolingOffAfn += amountAfn;
+    }
     state = nextState;
     _persistSnapshot(nextState);
     _ensureUndoTickerRunning();
@@ -498,12 +1020,29 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     if (target.status != TransferPhaseStatus.pendingUndoWindow) return;
 
     final nextList = List<TransactionRecordEntity>.from(state.transactions)..removeAt(idx);
+    // Roll back p2pDone & un-complete `first_send` mission if attributed to this undone transfer
+    // (eliminates Send -> Undo -> Claim reward-farming exploit)
+    final shouldRollbackFirstSend = _firstSendAttributedTxId == target.id;
+    if (shouldRollbackFirstSend) {
+      _firstSendAttributedTxId = null;
+    }
+    final rolledBackMissions = state.rewards.missions.map((BankingMissionEntity m) {
+      if (shouldRollbackFirstSend && m.id == 'first_send' && !m.isClaimed) {
+        return m.copyWith(isCompleted: false);
+      }
+      return m;
+    }).toList();
+
     final nextState = state.copyWith(
       wallet: state.wallet.copyWith(
         balanceAfn: state.wallet.balanceAfn + target.amountAfn,
         monthlySpentAfn: (state.wallet.monthlySpentAfn - target.amountAfn).clamp(0, 999999999),
       ),
       transactions: nextList,
+      rewards: state.rewards.copyWith(
+        p2pDone: (state.rewards.p2pDone - 1).clamp(0, 999999),
+        missions: rolledBackMissions,
+      ),
     );
     state = nextState;
     _persistSnapshot(nextState);
@@ -516,21 +1055,22 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     String memoDari = 'واریز مستقیم به حساب افغانی',
     String shariaLabelDari = 'دریافت فوری QR',
   }) {
-    if (amountAfn <= 0) return;
+    if (amountAfn <= 0 || amountAfn > _maxSingleDepositAfn) return;
+    if (state.wallet.balanceAfn > 900000000 - amountAfn) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
     final newTx = TransactionRecordEntity(
-      id: 'tx-in-$nowMs',
-      counterpartyName: senderName,
-      counterpartyAlias: senderAlias,
+      id: _nextUniqueId('tx-in', nowMs),
+      counterpartyName: sanitizeBankingText(senderName, maxLength: 64),
+      counterpartyAlias: sanitizeBankingText(senderAlias, maxLength: 48),
       amountAfn: amountAfn,
       isInbound: true,
       status: TransferPhaseStatus.posted,
       isSeenByRecipient: true,
       isVerifiedRecipient: true,
       solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
-      memoDari: memoDari,
+      referenceCode: _nextVerhoeffRefCode(nowMs),
+      memoDari: sanitizeBankingText(memoDari, maxLength: 140),
       shariaContract: ShariaContractKind.wadiah,
       shariaLabelDari: shariaLabelDari,
       readTimeDari: clock,
@@ -546,6 +1086,7 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       transactions: <TransactionRecordEntity>[newTx, ...state.transactions],
       rewards: state.rewards.copyWith(missions: updatedMissions),
     );
+    _recentInboundLedger.add((amountAfn: amountAfn, timestampUtc: DateTime.now().toUtc()));
     state = nextState;
     _persistSnapshot(nextState);
   }
@@ -569,7 +1110,7 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       isSeenByRecipient: true,
       isVerifiedRecipient: false,
       solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
+      referenceCode: _nextVerhoeffRefCode(nowMs),
       memoDari: bundleTitleDari ?? 'خرید کریدت مستقیم $carrierNameDari',
       category: 'mobile_topup',
       shariaContract: ShariaContractKind.wakalah,
@@ -596,29 +1137,36 @@ class PBankWalletController extends Notifier<PBankWalletState> {
   }
 
   bool payBreshnaBill(BreshnaMeterEntity meter) {
-    final total = meter.payableAfn;
-    if (total > state.wallet.balanceAfn) return false;
+    final authoritativeIdx = state.breshnaMeters.indexWhere(
+      (BreshnaMeterEntity m) => m.id == meter.id,
+    );
+    final effectiveMeter = authoritativeIdx >= 0 ? state.breshnaMeters[authoritativeIdx] : meter;
+    // Prevent double-payment of an already settled electricity bill
+    if (effectiveMeter.isPaid) return false;
+
+    final total = effectiveMeter.payableAfn;
+    if (total <= 0 || total > state.wallet.balanceAfn) return false;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
     final tx = TransactionRecordEntity(
-      id: 'tx-dabs-$nowMs',
-      counterpartyName: 'برشنا (${meter.nicknameDari})',
-      counterpartyAlias: meter.subscriptionNo,
+      id: _nextUniqueId('tx-dabs', nowMs),
+      counterpartyName: 'برشنا (${effectiveMeter.nicknameDari})',
+      counterpartyAlias: effectiveMeter.subscriptionNo,
       amountAfn: total,
       isInbound: false,
       status: TransferPhaseStatus.posted,
       isSeenByRecipient: true,
       isVerifiedRecipient: false,
       solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
-      memoDari: 'تسویه بل برق دوره · میتر ${meter.meterNo}',
+      referenceCode: _nextVerhoeffRefCode(nowMs),
+      memoDari: 'تسویه بل برق دوره · میتر ${effectiveMeter.meterNo}',
       category: 'breshna_bill',
       shariaContract: ShariaContractKind.wakalah,
       shariaLabelDari: 'پرداخت بل برق برشنا',
       readTimeDari: clock,
     );
     final updatedMeters = state.breshnaMeters
-        .map((BreshnaMeterEntity m) => m.id == meter.id ? m.copyWith(isPaid: true) : m)
+        .map((BreshnaMeterEntity m) => m.id == effectiveMeter.id ? m.copyWith(isPaid: true) : m)
         .toList();
     final updatedMissions = state.rewards.missions.map((BankingMissionEntity m) {
       if (m.id == 'breshna_bill' && !m.isCompleted) {
@@ -681,19 +1229,24 @@ class PBankWalletController extends Notifier<PBankWalletState> {
 
   void claimRewardAmount(int amountAfn, String labelDari) {
     if (amountAfn <= 0) return;
+    final remainingCap = (state.rewards.season1CapAfn - state.rewards.season1ClaimedAfn)
+        .clamp(0, state.rewards.season1CapAfn);
+    final safeGrant = amountAfn.clamp(0, remainingCap);
+    if (safeGrant <= 0) return;
+
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
     final rewardTx = TransactionRecordEntity(
-      id: 'tx-rew-$nowMs',
-      counterpartyName: labelDari,
+      id: _nextUniqueId('tx-rew', nowMs),
+      counterpartyName: sanitizeBankingText(labelDari, maxLength: 64),
       counterpartyAlias: '@pbank.rewards',
-      amountAfn: amountAfn,
+      amountAfn: safeGrant,
       isInbound: true,
       status: TransferPhaseStatus.posted,
       isSeenByRecipient: true,
       isVerifiedRecipient: true,
       solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
+      referenceCode: _nextVerhoeffRefCode(nowMs),
       memoDari: 'افزودن فوری پاداش ماموریت پی‌بانک',
       category: 'deposit',
       shariaContract: ShariaContractKind.hibah,
@@ -701,7 +1254,11 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       readTimeDari: clock,
     );
     final nextState = state.copyWith(
-      wallet: state.wallet.copyWith(balanceAfn: state.wallet.balanceAfn + amountAfn),
+      wallet: state.wallet.copyWith(balanceAfn: state.wallet.balanceAfn + safeGrant),
+      rewards: state.rewards.copyWith(
+        season1ClaimedAfn:
+            (state.rewards.season1ClaimedAfn + safeGrant).clamp(0, state.rewards.season1CapAfn),
+      ),
       transactions: <TransactionRecordEntity>[rewardTx, ...state.transactions],
     );
     state = nextState;
@@ -717,7 +1274,9 @@ class PBankWalletController extends Notifier<PBankWalletState> {
         .where((ReferralFriendEntity f) => f.status == 'ready')
         .fold<int>(0, (int s, ReferralFriendEntity f) => s + f.rewardAfn);
     final dailyCheckIn = r.checkedInToday ? 0 : 2;
-    final total = readyMissionSum + readyRefSum + dailyCheckIn;
+    final rawTotal = readyMissionSum + readyRefSum + dailyCheckIn;
+    final remainingCap = (r.season1CapAfn - r.season1ClaimedAfn).clamp(0, r.season1CapAfn);
+    final total = rawTotal.clamp(0, remainingCap);
     if (total <= 0) return;
 
     final nextMissions = r.missions
@@ -731,7 +1290,6 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     state = state.copyWith(
       rewards: state.rewards.copyWith(
         claimableVaultAfn: 0,
-        season1ClaimedAfn: (r.season1ClaimedAfn + total).clamp(0, r.season1CapAfn),
         checkedInToday: true,
         streakDays: r.checkedInToday ? r.streakDays : (r.streakDays + 1).clamp(1, 7),
         streakClaimedAfn: r.checkedInToday ? r.streakClaimedAfn : r.streakClaimedAfn + 2,
@@ -746,10 +1304,13 @@ class PBankWalletController extends Notifier<PBankWalletState> {
   }
 
   bool activatePremiumPlan({required String planId, required int priceAfn, String? titleDari}) {
+    if (priceAfn <= 0 || priceAfn > state.wallet.balanceAfn) {
+      return false;
+    }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
     final tx = TransactionRecordEntity(
-      id: 'tx-prem-$nowMs',
+      id: _nextUniqueId('tx-prem', nowMs),
       counterpartyName: titleDari ?? 'اشتراک پی‌بانک پریمیوم',
       counterpartyAlias: '@pbank.premium',
       amountAfn: priceAfn,
@@ -758,7 +1319,7 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       isSeenByRecipient: true,
       isVerifiedRecipient: true,
       solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
+      referenceCode: 'PB-${((nowMs + _txSequence) % 900000) + 100000}',
       memoDari: 'فعال‌سازی تیک آبی، هاله نورانی و امکانات ویژه پیشگامان',
       category: 'premium',
       shariaContract: ShariaContractKind.wakalah,
@@ -767,7 +1328,8 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     );
     final nextState = state.copyWith(
       wallet: state.wallet.copyWith(
-        balanceAfn: (state.wallet.balanceAfn - priceAfn).clamp(0, 999999999),
+        balanceAfn: state.wallet.balanceAfn - priceAfn,
+        monthlySpentAfn: state.wallet.monthlySpentAfn + priceAfn,
         isPremium: true,
       ),
       premium: state.premium.copyWith(activePlanId: planId),
@@ -778,15 +1340,72 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     return true;
   }
 
-  void giftPremiumToContact(BeneficiaryEntity contact, int priceAfn) {
+  /// Records an inbound transfer originated by a verified PBank Premium member.
+  /// Even if the current user is on a standard (non-premium) account, the receipt
+  /// carries the sender's luxury theme, authenticity seal, and optional gift envelope.
+  void recordInboundPremiumTransfer({
+    required int amountAfn,
+    required String senderName,
+    String senderAlias = '@premium_member',
+    String issuerReceiptThemeId = 'gold',
+    String issuerAuraColorId = 'gold',
+    String memoDari = 'واریز فوری از عضو پی‌بانک پریمیوم',
+    String? giftEnvelopeId,
+    String? giftNoteDari,
+  }) {
+    if (amountAfn <= 0) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final clock = _currentClockDari();
+    final tx = TransactionRecordEntity(
+      id: _nextUniqueId('tx-in-prem', nowMs),
+      counterpartyName: sanitizeBankingText(senderName, maxLength: 64),
+      counterpartyAlias: sanitizeBankingText(senderAlias, maxLength: 48),
+      amountAfn: amountAfn,
+      isInbound: true,
+      status: TransferPhaseStatus.posted,
+      isSeenByRecipient: true,
+      isVerifiedRecipient: true,
+      solarDateLabel: 'امروز — $clock',
+      referenceCode: 'PB-${((nowMs + _txSequence) % 900000) + 100000}',
+      memoDari: sanitizeBankingText(memoDari, maxLength: 140),
+      shariaContract: ShariaContractKind.hawala,
+      shariaLabelDari: 'دریافت فوری داخلی',
+      readTimeDari: clock,
+      issuerIsPremium: true,
+      issuerReceiptThemeId: issuerReceiptThemeId,
+      issuerAuraColorId: issuerAuraColorId,
+      giftEnvelopeId: giftEnvelopeId,
+      giftNoteDari: giftNoteDari == null
+          ? null
+          : sanitizeBankingText(giftNoteDari, maxLength: 120),
+    );
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(balanceAfn: state.wallet.balanceAfn + amountAfn),
+      transactions: <TransactionRecordEntity>[tx, ...state.transactions],
+    );
+    _recentInboundLedger.add((amountAfn: amountAfn, timestampUtc: DateTime.now().toUtc()));
+    state = nextState;
+    _persistSnapshot(nextState);
+  }
+
+  bool giftPremiumToContact(BeneficiaryEntity contact, int priceAfn) {
+    if (priceAfn <= 0 || priceAfn > state.wallet.balanceAfn) {
+      return false;
+    }
     final existing = state.premium.premiumContactIds;
     final nextIds = existing.contains(contact.id)
         ? existing
         : <String>[...existing, contact.id];
+    const paletteCycle = <String>['gold', 'emerald', 'lapis', 'obsidian'];
+    final nextContactAuras = Map<String, String>.from(state.premium.contactAuraColors);
+    nextContactAuras.putIfAbsent(
+      contact.id,
+      () => paletteCycle[nextIds.length % paletteCycle.length],
+    );
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final clock = _currentClockDari();
     final giftTx = TransactionRecordEntity(
-      id: 'tx-gift-$nowMs',
+      id: _nextUniqueId('tx-gift', nowMs),
       counterpartyName: 'هدیه پریمیوم به ${contact.nameDari}',
       counterpartyAlias: contact.username ?? contact.phone,
       amountAfn: priceAfn,
@@ -794,27 +1413,37 @@ class PBankWalletController extends Notifier<PBankWalletState> {
       status: TransferPhaseStatus.posted,
       isSeenByRecipient: true,
       isVerifiedRecipient: true,
-      solarDateLabel: 'امروز · $clock',
-      referenceCode: 'PB-${(nowMs % 900000) + 100000}',
+      solarDateLabel: 'امروز — $clock',
+      referenceCode: 'PB-${((nowMs + _txSequence) % 900000) + 100000}',
       memoDari: 'فعال‌سازی تیک آبی و هاله نورانی برای ${contact.nameDari}',
       category: 'premium',
       shariaContract: ShariaContractKind.wakalah,
       shariaLabelDari: 'هدیه اشتراک پریمیوم',
       readTimeDari: clock,
+      issuerIsPremium: state.wallet.isPremium,
+      issuerReceiptThemeId: state.wallet.isPremium ? state.premium.receiptThemeId : '',
+      issuerAuraColorId: state.wallet.isPremium ? state.premium.auraColorId : '',
     );
     final nextState = state.copyWith(
       wallet: state.wallet.copyWith(
-        balanceAfn: (state.wallet.balanceAfn - priceAfn).clamp(0, 999999999),
+        balanceAfn: state.wallet.balanceAfn - priceAfn,
+        monthlySpentAfn: state.wallet.monthlySpentAfn + priceAfn,
       ),
-      premium: state.premium.copyWith(premiumContactIds: nextIds),
+      premium: state.premium.copyWith(
+        premiumContactIds: nextIds,
+        contactAuraColors: nextContactAuras,
+      ),
       transactions: <TransactionRecordEntity>[giftTx, ...state.transactions],
     );
     state = nextState;
     _persistSnapshot(nextState);
+    return true;
   }
 
   void updatePremiumSettings(PremiumSettingsEntity updated) {
-    state = state.copyWith(premium: updated);
+    final nextState = state.copyWith(premium: updated);
+    state = nextState;
+    _persistSnapshot(nextState);
   }
 
   void updateProfileDetails({
@@ -827,6 +1456,14 @@ class PBankWalletController extends Notifier<PBankWalletState> {
     String? kycStatus,
     String? tazkiraNumber,
     String? birthDateDari,
+    bool? kycNfcChipVerified,
+    bool? kycLivenessVerified,
+    String? kycVerifiedAtSolar,
+    String? kycRejectionReasonDari,
+    String? kycBranchBookingCode,
+    String? kycBranchNameDari,
+    String? kycBranchSlotDari,
+    String? kycBranchHandoverPin,
   }) {
     final nextState = state.copyWith(
       wallet: state.wallet.copyWith(
@@ -839,6 +1476,95 @@ class PBankWalletController extends Notifier<PBankWalletState> {
         kycStatus: kycStatus,
         tazkiraNumber: tazkiraNumber,
         birthDateDari: birthDateDari,
+        kycNfcChipVerified: kycNfcChipVerified,
+        kycLivenessVerified: kycLivenessVerified,
+        kycVerifiedAtSolar: kycVerifiedAtSolar,
+        kycRejectionReasonDari: kycRejectionReasonDari,
+        kycBranchBookingCode: kycBranchBookingCode,
+        kycBranchNameDari: kycBranchNameDari,
+        kycBranchSlotDari: kycBranchSlotDari,
+        kycBranchHandoverPin: kycBranchHandoverPin,
+      ),
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+  }
+
+  void completeNfcTier2Verification({
+    required String tazkiraNumber,
+    required String fullNameDari,
+    required String sodSignatureHex,
+  }) {
+    final promotedTier = state.wallet.kycTier == DabKycTierEntity.tier3Platinum
+        ? DabKycTierEntity.tier3Platinum
+        : DabKycTierEntity.tier2Verified;
+    final updatedMissions = state.rewards.missions.map((BankingMissionEntity m) {
+      if (m.id == 'kyc_verify' && !m.isCompleted) {
+        return m.copyWith(isCompleted: true);
+      }
+      return m;
+    }).toList();
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        fullNameDari: fullNameDari.trim().isEmpty ? state.wallet.fullNameDari : fullNameDari.trim(),
+        tazkiraNumber: tazkiraNumber,
+        kycTier: promotedTier,
+        kycStatus: 'verified',
+        kycNfcChipVerified: true,
+        kycLivenessVerified: true,
+        kycVerifiedAtSolar: '۱۴۰۵/۰۹/۱۸',
+        kycRejectionReasonDari: '',
+      ),
+      rewards: state.rewards.copyWith(missions: updatedMissions),
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+  }
+
+  void bookTier3BranchAppointment({
+    required String bookingCode,
+    required String branchNameDari,
+    required String slotLabelDari,
+    required String handoverPin,
+  }) {
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        kycBranchBookingCode: bookingCode,
+        kycBranchNameDari: branchNameDari,
+        kycBranchSlotDari: slotLabelDari,
+        kycBranchHandoverPin: handoverPin,
+      ),
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+  }
+
+  void cancelTier3BranchAppointment() {
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        kycBranchBookingCode: '',
+        kycBranchNameDari: '',
+        kycBranchSlotDari: '',
+        kycBranchHandoverPin: '',
+      ),
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+  }
+
+  void completeTier3InPersonVerification() {
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        kycTier: DabKycTierEntity.tier3Platinum,
+        kycStatus: 'verified',
+        kycNfcChipVerified: true,
+        kycLivenessVerified: true,
+        kycVerifiedAtSolar: '۱۴۰۵/۰۹/۱۸',
+        kycRejectionReasonDari: '',
+        kycBranchBookingCode: '',
+        kycBranchNameDari: '',
+        kycBranchSlotDari: '',
+        kycBranchHandoverPin: '',
       ),
     );
     state = nextState;
@@ -847,47 +1573,265 @@ class PBankWalletController extends Notifier<PBankWalletState> {
 
   void updatePhysicalCardState({
     bool? isCardLinked,
+    String? cardStatus,
     String? cardColor,
     String? cardSerial,
     String? cardNumber,
     bool? cardFrozen,
     bool? cardAtmEnabled,
     bool? cardPosNfcEnabled,
+    bool? cardNfcTapEnabled,
+    bool? cardOnlineEnabled,
+    int? cardAtmLimitK,
+    int? cardPosLimitK,
     int? cardOnlineLimitK,
+    String? cardPinBlockHex,
+    int? cardPinWrongTries,
+    int? cardAtc,
+    String? cardDeliveryAddress,
+    String? cardOrderTrackingCode,
+    String? cardOrderHandoverPin,
+    bool? hasVirtualCard,
+    int? cardIssuedCount,
+    List<String>? consumedCardQrTokens,
   }) {
     final nextState = state.copyWith(
       isCardLinked: isCardLinked,
+      cardStatus: cardStatus,
       cardColor: cardColor,
       cardSerial: cardSerial,
       cardNumber: cardNumber,
       cardFrozen: cardFrozen,
       cardAtmEnabled: cardAtmEnabled,
       cardPosNfcEnabled: cardPosNfcEnabled,
+      cardNfcTapEnabled: cardNfcTapEnabled,
+      cardOnlineEnabled: cardOnlineEnabled,
+      cardAtmLimitK: cardAtmLimitK,
+      cardPosLimitK: cardPosLimitK,
       cardOnlineLimitK: cardOnlineLimitK,
+      cardPinBlockHex: cardPinBlockHex,
+      cardPinWrongTries: cardPinWrongTries,
+      cardAtc: cardAtc,
+      cardDeliveryAddress: cardDeliveryAddress,
+      cardOrderTrackingCode: cardOrderTrackingCode,
+      cardOrderHandoverPin: cardOrderHandoverPin,
+      hasVirtualCard: hasVirtualCard,
+      cardIssuedCount: cardIssuedCount,
+      consumedCardQrTokens: consumedCardQrTokens,
     );
     state = nextState;
     _persistSnapshot(nextState);
   }
 
-  void addBeneficiary({required String nameDari, required String phone}) {
+  bool recordCardPurchase({
+    required int amountAfn,
+    required String merchantNameDari,
+    required String channelLabelDari,
+    required String authCode,
+    String channelKey = 'pos',
+  }) {
+    if (amountAfn <= 0 || amountAfn > state.wallet.balanceAfn) return false;
+    if (state.cardFrozen || state.cardStatus == 'permanently_closed' || state.cardStatus == 'expired') {
+      return false;
+    }
+    if (!state.isCardLinked && !state.hasVirtualCard) return false;
+    if (channelKey == 'atm' && (!state.cardAtmEnabled || state.cardAtmSpentTodayAfn + amountAfn > state.cardAtmLimitK * 1000)) {
+      return false;
+    }
+    if (channelKey == 'pos' && (!state.cardPosNfcEnabled || state.cardPosSpentTodayAfn + amountAfn > state.cardPosLimitK * 1000)) {
+      return false;
+    }
+    if (channelKey == 'online' && (!state.cardOnlineEnabled || state.cardOnlineSpentTodayAfn + amountAfn > state.cardOnlineLimitK * 1000)) {
+      return false;
+    }
+
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final tx = TransactionRecordEntity(
+      id: _nextUniqueId('card', nowMs),
+      counterpartyName: sanitizeBankingText(merchantNameDari, maxLength: 64),
+      counterpartyAlias: 'AfPay · $channelLabelDari',
+      amountAfn: amountAfn,
+      isInbound: false,
+      status: TransferPhaseStatus.posted,
+      isSeenByRecipient: true,
+      isVerifiedRecipient: true,
+      solarDateLabel: 'امروز · ${_currentClockDari()}',
+      referenceCode: 'AF-$authCode',
+      memoDari: 'پرداخت با کارت سفید پی‌بانک ($channelLabelDari)',
+      category: 'card_payment',
+      shariaContract: ShariaContractKind.wakalah,
+      shariaLabelDari: 'خرید کارتی (شبکه AfPay)',
+      readTimeDari: _currentClockDari(),
+      feeAfn: 0,
+    );
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        balanceAfn: state.wallet.balanceAfn - amountAfn,
+        monthlySpentAfn: state.wallet.monthlySpentAfn + amountAfn,
+      ),
+      cardAtmSpentTodayAfn:
+          channelKey == 'atm' ? state.cardAtmSpentTodayAfn + amountAfn : state.cardAtmSpentTodayAfn,
+      cardPosSpentTodayAfn:
+          channelKey == 'pos' ? state.cardPosSpentTodayAfn + amountAfn : state.cardPosSpentTodayAfn,
+      cardOnlineSpentTodayAfn: channelKey == 'online'
+          ? state.cardOnlineSpentTodayAfn + amountAfn
+          : state.cardOnlineSpentTodayAfn,
+      transactions: <TransactionRecordEntity>[tx, ...state.transactions],
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+    return true;
+  }
+
+  bool chargeCardReissueFee({
+    required int feeAfn,
+    required String reasonDari,
+  }) {
+    if (feeAfn <= 0) return true;
+    if (state.wallet.balanceAfn < feeAfn) return false;
+    final tx = TransactionRecordEntity(
+      id: 'card-fee-${DateTime.now().millisecondsSinceEpoch}',
+      counterpartyName: 'کارمزد صدور مجدد کارت سفید',
+      counterpartyAlias: 'PBank · AfPay',
+      amountAfn: feeAfn,
+      isInbound: false,
+      status: TransferPhaseStatus.posted,
+      isSeenByRecipient: true,
+      isVerifiedRecipient: true,
+      solarDateLabel: 'امروز · ${_currentClockDari()}',
+      referenceCode: 'FEE-${DateTime.now().millisecondsSinceEpoch % 900000 + 100000}',
+      memoDari: reasonDari,
+      category: 'card_fee',
+      shariaContract: ShariaContractKind.wakalah,
+      shariaLabelDari: 'کارمزد خدمات صدور کارت',
+      readTimeDari: _currentClockDari(),
+      feeAfn: 0,
+    );
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        balanceAfn: state.wallet.balanceAfn - feeAfn,
+        monthlySpentAfn: state.wallet.monthlySpentAfn + feeAfn,
+      ),
+      transactions: <TransactionRecordEntity>[tx, ...state.transactions],
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+    return true;
+  }
+
+  bool disputeAndRefundCardTransaction(String txId) {
+    if (state.disputedCardTxIds.contains(txId)) return false;
+    final target = state.transactions
+        .where((TransactionRecordEntity t) => t.id == txId && t.category == 'card_payment')
+        .firstOrNull;
+    if (target == null) return false;
+
+    final refundTx = TransactionRecordEntity(
+      id: 'card-refund-${DateTime.now().millisecondsSinceEpoch}',
+      counterpartyName: 'بازگشت وجه · ${target.counterpartyName}',
+      counterpartyAlias: 'AfPay Dispute',
+      amountAfn: target.amountAfn,
+      isInbound: true,
+      status: TransferPhaseStatus.posted,
+      isSeenByRecipient: true,
+      isVerifiedRecipient: true,
+      solarDateLabel: 'امروز · ${_currentClockDari()}',
+      referenceCode: 'REV-${target.referenceCode.replaceFirst('AF-', '')}',
+      memoDari: 'تأیید پیگیری مغایرت و عودت وجه تراکنش کارتی',
+      category: 'card_refund',
+      shariaContract: ShariaContractKind.wadiah,
+      shariaLabelDari: 'بازگشت وجه مغایرت کارتی',
+      readTimeDari: _currentClockDari(),
+      feeAfn: 0,
+    );
+    final nextState = state.copyWith(
+      wallet: state.wallet.copyWith(
+        balanceAfn: state.wallet.balanceAfn + target.amountAfn,
+      ),
+      disputedCardTxIds: <String>[...state.disputedCardTxIds, txId],
+      transactions: <TransactionRecordEntity>[refundTx, ...state.transactions],
+    );
+    state = nextState;
+    _persistSnapshot(nextState);
+    return true;
+  }
+
+  static const Map<String, String> _knownContactAvatars = <String, String>{
+    'احمد ولی قاسمی': 'assets/avatars/contact-ahmad.jpg',
+    'مریم رحیمی': 'assets/avatars/contact-maryam.jpg',
+    'نصیر احمدی': 'assets/avatars/contact-nasir.jpg',
+    'فرهاد نادری': 'assets/avatars/contact-farhad.jpg',
+    'سارا حسینی': 'assets/avatars/contact-sara.jpg',
+  };
+
+  void toggleTopContactFavorite(String beneficiaryId) {
+    final target = state.beneficiaries
+        .where((BeneficiaryEntity b) => b.id == beneficiaryId)
+        .firstOrNull;
+    if (target == null || !target.isPBankMember) return;
+
+    final currentFavCount = state.beneficiaries
+        .where((BeneficiaryEntity b) => b.isPBankMember && b.isFavorite)
+        .length;
+    if (!target.isFavorite && currentFavCount >= 5) {
+      return;
+    }
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final next = state.beneficiaries.map((BeneficiaryEntity b) {
+      if (b.id == beneficiaryId) {
+        return b.copyWith(
+          isFavorite: !b.isFavorite,
+          lastInteractionAt: !b.isFavorite ? nowMs : b.lastInteractionAt,
+        );
+      }
+      return b;
+    }).toList();
+    state = state.copyWith(beneficiaries: next);
+  }
+
+  BeneficiaryEntity addBeneficiary({
+    required String nameDari,
+    required String phone,
+    String? avatarAsset,
+    bool isPBankMember = true,
+  }) {
+    final cleanName = nameDari.trim();
     final cleanPhone = phone.trim();
+    final existing = state.beneficiaries
+        .where(
+          (BeneficiaryEntity b) =>
+              b.nameDari == cleanName || (cleanPhone.isNotEmpty && b.phone == cleanPhone),
+        )
+        .firstOrNull;
+    if (existing != null) {
+      boostBeneficiaryToFirst(existing.id);
+      return existing;
+    }
+
+    final currentFavCount = state.beneficiaries
+        .where((BeneficiaryEntity b) => b.isPBankMember && b.isFavorite)
+        .length;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final suffix = cleanPhone.replaceAll(RegExp(r'\D'), '');
     final tail = suffix.length >= 4 ? suffix.substring(suffix.length - 4) : '1000';
+    final resolvedAvatar = avatarAsset ?? _knownContactAvatars[cleanName];
     final added = BeneficiaryEntity(
       id: 'ben-$nowMs',
-      nameDari: nameDari.trim(),
-      username: 'pioneer_$tail',
+      nameDari: cleanName,
+      username: isPBankMember ? 'pioneer_$tail' : null,
       phone: cleanPhone,
       cityDari: 'افغانستان',
-      isPBankMember: true,
-      interactionScore: 200,
+      isPBankMember: isPBankMember,
+      interactionScore: isPBankMember ? 200 : 50,
       lastInteractionAt: nowMs,
-      isFavorite: true,
-      isOnline: true,
-      lastSeenDari: 'عضو پی‌بانک',
+      isFavorite: isPBankMember && currentFavCount < 5,
+      isOnline: isPBankMember,
+      lastSeenDari: isPBankMember ? 'عضو پی‌بانک' : 'در پی‌بانک نیست',
+      avatarAsset: resolvedAvatar,
     );
     state = state.copyWith(beneficiaries: <BeneficiaryEntity>[added, ...state.beneficiaries]);
+    return added;
   }
 
   void toggleSecurityFlag({bool? twoFactor, bool? biometric, bool? screenshotGuard}) {

@@ -7,12 +7,13 @@
         </trust-anchors>
     </base-config>
 
-    <!-- Primary + Backup SPKI SHA-256 Certificate Pinning for PBank Production API -->
+    <!-- Enforce TLS 1.3 system trust anchors for PBank Production API & Deep-Link Domains.
+         Dynamic SPKI leaf/backup pins are enforced in PBankApiClient via --dart-define=PBANK_PRIMARY_SPKI_PIN. -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">api.pbank.af</domain>
-        <pin-set expiration="2028-01-01">
-            <pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>
-            <pin digest="SHA-256">YLh1dUR9y6Kja30RrAn7JKnbQG/uEtLMkBgFF2Fuihg=</pin>
-        </pin-set>
+        <domain includeSubdomains="true">pay.pbank.af</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
     </domain-config>
 </network-security-config>

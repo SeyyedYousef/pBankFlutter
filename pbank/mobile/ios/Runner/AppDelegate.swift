@@ -1,22 +1,31 @@
+import CallKit
 import CryptoKit
 import DeviceCheck
 import Flutter
 import LocalAuthentication
+import MachO
 import Security
 import UIKit
 
-/// PBank Native iOS Security Host:
+/// PBank Native iOS 18/26 Security Host:
 /// - PT_DENY_ATTACH anti-debugger on launch (release builds)
+/// - Fresh-install Keychain wipe preventing orphaned Secure Enclave tokens surviving reinstall
 /// - iOS Secure Enclave EC P-256 hardware key generation, X.509 SPKI DER export & signing
-/// - LocalAuthentication FaceID / TouchID biometric step-up verification
+/// - Hardware Keychain storage (zero sensitive secrets in UserDefaults)
+/// - LocalAuthentication FaceID / TouchID biometric step-up verification & enrollment change detection
 /// - Persistent Apple App Attest (`DCAppAttestService`) server-challenge attestation
-/// - Cycle-free screen capture / recording shield (`UIScreen.capturedDidChangeNotification`) + App Switcher blur
-/// - Native CoreHaptics / UIImpactFeedbackGenerator tactile feedback
+/// - Live screen capture shield (`UIScreen.capturedDidChangeNotification`) + App Switcher blur
+/// - Runtime Threat Telemetry (Screen Capture, Jailbreak/DYLD Injection, Active CallKit Voice Call Vishing)
+/// - Local-only expiring UIPasteboard (`localOnly: true`, 60s TTL — blocks iCloud Universal Clipboard leaks)
 @main
 @objc class AppDelegate: FlutterAppDelegate {
     private let securityChannelName = "af.pbank.app/native_security"
     private let enclaveKeyTag = "af.pbank.app.secure_enclave.ec_p256"
-    private let appAttestKeyDefaultsId = "af.pbank.app.app_attest.key_id"
+    private let keychainService = "af.pbank.app.security.vault"
+    private let appAttestKeyAccount = "app_attest_key_id"
+    private let biometricDomainAccount = "biometric_domain_state_sha256"
+    private let installMarkerKey = "af.pbank.app.has_launched_v2"
+    private let callObserver = CXCallObserver()
     private var privacyBlurView: UIVisualEffectView?
     private var captureShieldView: UIView?
     private var secureScreenActive: Bool = false
@@ -29,6 +38,7 @@ import UIKit
         denyDebuggerAttach()
         #endif
 
+        wipeOrphanedKeychainOnFreshInstall()
         GeneratedPluginRegistrant.register(with: self)
 
         NotificationCenter.default.addObserver(
@@ -56,6 +66,23 @@ import UIKit
                     let args = call.arguments as? [String: Any]
                     let enabled = args?["enabled"] as? Bool ?? true
                     self.toggleScreenshotShield(enabled: enabled)
+                    result(true)
+
+                case "getDeviceSecurityTelemetry":
+                    result(self.collectRuntimeSecurityTelemetry())
+
+                case "copySensitiveToClipboard":
+                    let args = call.arguments as? [String: Any]
+                    let text = args?["text"] as? String ?? ""
+                    let ttl = min(max(args?["ttlSeconds"] as? Int ?? 60, 10), 120)
+                    let expiry = Date().addingTimeInterval(TimeInterval(ttl))
+                    UIPasteboard.general.setItems(
+                        [[UIPasteboard.typeAutomatic: text]],
+                        options: [
+                            .expirationDate: expiry,
+                            .localOnly: true,
+                        ]
+                    )
                     result(true)
 
                 case "ensureHardwareSigningKey":
@@ -143,10 +170,102 @@ import UIKit
     }
 
     @objc private func handleUserScreenshotTaken() {
-        // Tactile warning when screenshot attempt occurs on sensitive financial surface
         if secureScreenActive {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
+    }
+
+    private func wipeOrphanedKeychainOnFreshInstall() {
+        if !UserDefaults.standard.bool(forKey: installMarkerKey) {
+            let secQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: keychainService,
+            ]
+            SecItemDelete(secQuery as CFDictionary)
+            UserDefaults.standard.set(true, forKey: installMarkerKey)
+        }
+    }
+
+    private func writeKeychainString(_ value: String, account: String) {
+        guard let data = value.data(using: .utf8) else { return }
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(baseQuery as CFDictionary)
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    private func readKeychainString(account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func collectRuntimeSecurityTelemetry() -> [String: Any] {
+        let screenCaptured = UIScreen.main.isCaptured
+        let activeVoiceCall = callObserver.calls.contains { !$0.hasEnded }
+        let jailbrokenOrHooked = detectJailbreakOrDyldInjection()
+        #if targetEnvironment(simulator)
+        let isSimulator = true
+        #else
+        let isSimulator = false
+        #endif
+        return [
+            "accessibilityAutomationActive": false,
+            "screenSharingOrCastingActive": screenCaptured,
+            "overlayTapjackingDetected": false,
+            "wirelessAdbEnabled": false,
+            "isRootedOrHooked": jailbrokenOrHooked,
+            "isEmulatorOrVirtualCamera": isSimulator,
+            "activeVoiceCallInProgress": activeVoiceCall,
+        ]
+    }
+
+    private func detectJailbreakOrDyldInjection() -> Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        let suspiciousPaths = [
+            "/Applications/Cydia.app",
+            "/Applications/Sileo.app",
+            "/usr/sbin/sshd",
+            "/bin/bash",
+            "/etc/apt",
+            "/private/var/lib/apt/",
+            "/var/jb",
+        ]
+        if suspiciousPaths.contains(where: { FileManager.default.fileExists(atPath: $0) }) {
+            return true
+        }
+        if getenv("DYLD_INSERT_LIBRARIES") != nil {
+            return true
+        }
+        let imageCount = _dyld_image_count()
+        for idx in 0..<imageCount {
+            if let cName = _dyld_get_image_name(idx) {
+                let name = String(cString: cName).lowercased()
+                if name.contains("frida") || name.contains("substrate") || name.contains("cycript") {
+                    return true
+                }
+            }
+        }
+        return false
+        #endif
     }
 
     private func hasBiometricEnrollmentChanged() -> Bool {
@@ -156,14 +275,13 @@ import UIKit
               let domainState = context.evaluatedPolicyDomainState else {
             return false
         }
-        let defaultsKey = "af.pbank.app.biometric_domain_state_sha256"
         let currentHash = SHA256.hash(data: domainState).compactMap { String(format: "%02x", $0) }.joined()
-        guard let previousHash = UserDefaults.standard.string(forKey: defaultsKey) else {
-            UserDefaults.standard.set(currentHash, forKey: defaultsKey)
+        guard let previousHash = readKeychainString(account: biometricDomainAccount) else {
+            writeKeychainString(currentHash, account: biometricDomainAccount)
             return false
         }
         if previousHash != currentHash {
-            UserDefaults.standard.set(currentHash, forKey: defaultsKey)
+            writeKeychainString(currentHash, account: biometricDomainAccount)
             return true
         }
         return false
@@ -263,7 +381,6 @@ import UIKit
         guard let rawPoint = SecKeyCopyExternalRepresentation(pubKey, &error) as Data? else {
             throw error!.takeRetainedValue() as Error
         }
-        // Standard ASN.1 SubjectPublicKeyInfo header for id-ecPublicKey + prime256v1 (26 bytes)
         let spkiHeader: [UInt8] = [
             0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
             0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
@@ -294,7 +411,7 @@ import UIKit
             return
         }
         let clientHash = Data(SHA256.hash(data: Data(challenge.utf8)))
-        if let savedKeyId = UserDefaults.standard.string(forKey: appAttestKeyDefaultsId) {
+        if let savedKeyId = readKeychainString(account: appAttestKeyAccount) {
             service.generateAssertion(savedKeyId, clientDataHash: clientHash) { assertion, err in
                 if let err {
                     result(FlutterError(code: "ASSERTION_ERR", message: err.localizedDescription, details: nil))
@@ -319,7 +436,7 @@ import UIKit
                     result(FlutterError(code: "ATTEST_ERR", message: attestErr.localizedDescription, details: nil))
                     return
                 }
-                UserDefaults.standard.set(keyId, forKey: self.appAttestKeyDefaultsId)
+                self.writeKeychainString(keyId, account: self.appAttestKeyAccount)
                 result([
                     "keyId": keyId,
                     "attestationBase64": attestation?.base64EncodedString() ?? "",

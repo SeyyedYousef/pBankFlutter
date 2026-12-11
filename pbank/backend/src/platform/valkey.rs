@@ -91,17 +91,22 @@ impl ValkeyGuard {
         Ok(acquired.is_some())
     }
 
-    /// Tracks hourly outbound transfer velocity for real-time AML/FinTRACA risk scoring.
+    /// Tracks hourly outbound transfer velocity atomically via Lua for real-time AML/FinTRACA risk scoring.
     pub async fn increment_hourly_transfer_velocity(
         &self,
         user_id: Uuid,
     ) -> Result<u16, ValkeyError> {
         let mut conn = self.conn.clone();
         let key = format!("pbank:aml:vel1h:{user_id}");
-        let count: i64 = conn.incr(&key, 1).await?;
-        if count == 1 {
-            let _: bool = conn.expire(&key, 3600).await?;
-        }
+        const VELOCITY_LUA: &str = r#"
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+"#;
+        let script = Script::new(VELOCITY_LUA);
+        let count: i64 = script.key(&key).arg(3600_u64).invoke_async(&mut conn).await?;
         Ok(count.clamp(0, i64::from(u16::MAX)) as u16)
     }
 

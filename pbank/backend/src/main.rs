@@ -15,7 +15,7 @@
 mod modules;
 mod platform;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,6 +45,9 @@ use crate::modules::auth::domain::{OtpChallengeState, OtpPurpose};
 use crate::modules::cards::application::{WhiteCardApplicationService, WhiteCardProfile};
 use crate::modules::kyc::application::KycApplicationService;
 use crate::modules::kyc::domain::{ForensicEvidence, KycDocType, KycStage, KycSubmission};
+use crate::modules::ledger::afghan_compliance::{
+    ProgressiveLockoutGuard, evaluate_aib_fintraca_transfer,
+};
 use crate::modules::ledger::application::LedgerApplicationService;
 use crate::modules::ledger::domain::{ComplianceContext, DabKycTier, PULS_PER_AFN};
 use crate::modules::ledger::reconciliation::StatementLineItem;
@@ -73,6 +76,7 @@ use crate::platform::telemetry::PBankMetricsRegistry;
 use crate::platform::tigerbeetle::{
     ACCOUNT_BRESHNA_CLEARING, ACCOUNT_PREMIUM_REVENUE, ACCOUNT_REWARDS_SEASON1_POOL,
     ACCOUNT_SETTLEMENT_POOL, ACCOUNT_TELECOM_CLEARING, TigerBeetleCluster, TransferCode,
+    is_system_clearing_account,
 };
 use crate::platform::valkey::ValkeyGuard;
 
@@ -90,6 +94,12 @@ struct ServerUserProfile {
     spent_today_afn: u64,
     spent_month_afn: u64,
     public_key_spki_der: Option<Vec<u8>>,
+    #[serde(default)]
+    sim_swap_bound_at: Option<chrono::DateTime<Utc>>,
+    #[serde(default)]
+    recent_inbounds: Vec<(chrono::DateTime<Utc>, u64)>,
+    #[serde(default)]
+    recent_outbounds: Vec<(chrono::DateTime<Utc>, u64)>,
     rewards: RewardsProfile,
 }
 
@@ -98,6 +108,18 @@ struct TenantRealtimeEnvelope {
     target_user_ids: Vec<Uuid>,
     topic: String,
     payload: serde_json::Value,
+}
+
+#[derive(Debug, Clone)]
+enum IdempotencyEntry {
+    InProgress {
+        payload_hash: String,
+    },
+    Completed {
+        payload_hash: String,
+        status_code: u16,
+        body: serde_json::Value,
+    },
 }
 
 #[derive(Clone)]
@@ -118,9 +140,14 @@ struct AppState {
     otp_challenges: Arc<RwLock<HashMap<String, OtpChallengeState>>>,
     users_by_tb_id: Arc<RwLock<HashMap<u128, ServerUserProfile>>>,
     transfer_owners: Arc<RwLock<HashMap<Uuid, (Uuid, u128, u64)>>>,
-    idempotency_cache: Arc<RwLock<HashMap<(Uuid, Uuid), (String, TransferReceipt)>>>,
+    idempotency_cache: Arc<RwLock<HashMap<(Uuid, String), IdempotencyEntry>>>,
     kyc_sessions: Arc<RwLock<HashMap<Uuid, (Uuid, KycSubmission)>>>,
     white_cards: Arc<RwLock<HashMap<Uuid, (Uuid, WhiteCardProfile)>>>,
+    bound_card_pan_hashes: Arc<RwLock<HashSet<String>>>,
+    /// Per-account exclusive mutex serializing HTTP/2 single-packet race bursts.
+    account_locks: Arc<RwLock<HashMap<u128, Arc<tokio::sync::Mutex<()>>>>>,
+    /// Progressive exponential backoff defending against dark-web OTP & BIN enumeration bots.
+    credential_lockout: Arc<RwLock<ProgressiveLockoutGuard>>,
     realtime_tx: broadcast::Sender<TenantRealtimeEnvelope>,
 }
 
@@ -247,6 +274,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             spent_today_afn: 0,
             spent_month_afn: 1_450,
             public_key_spki_der: None,
+            sim_swap_bound_at: None,
+            recent_inbounds: Vec::new(),
+            recent_outbounds: Vec::new(),
             rewards: RewardsProfile {
                 xp: 1_600,
                 streak_days: 7,
@@ -314,6 +344,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         idempotency_cache: Arc::new(RwLock::new(HashMap::new())),
         kyc_sessions: Arc::new(RwLock::new(HashMap::new())),
         white_cards: Arc::new(RwLock::new(HashMap::new())),
+        bound_card_pan_hashes: Arc::new(RwLock::new(HashSet::new())),
+        account_locks: Arc::new(RwLock::new(HashMap::new())),
+        credential_lockout: Arc::new(RwLock::new(ProgressiveLockoutGuard::new())),
         realtime_tx,
     };
 
@@ -418,7 +451,121 @@ async fn metrics_handler(State(state): State<AppState>) -> impl IntoResponse {
     )
 }
 
+fn is_production_env() -> bool {
+    std::env::var("APP_ENV")
+        .map(|v| v.eq_ignore_ascii_case("production"))
+        .unwrap_or(false)
+}
+
+async fn acquire_account_lock(state: &AppState, tb_account_id: u128) -> Arc<tokio::sync::Mutex<()>> {
+    let mut map = state.account_locks.write().await;
+    map.entry(tb_account_id)
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+enum IdempotencyReservation {
+    Acquired,
+    Replay(StatusCode, serde_json::Value),
+}
+
+async fn reserve_idempotency(
+    state: &AppState,
+    user_id: Uuid,
+    key: &str,
+    payload_hash: &str,
+) -> Result<IdempotencyReservation, (StatusCode, Json<ApiErrorBody>)> {
+    let mut cache = state.idempotency_cache.write().await;
+    let map_key = (user_id, key.to_string());
+    if let Some(existing) = cache.get(&map_key) {
+        match existing {
+            IdempotencyEntry::InProgress {
+                payload_hash: stored,
+            } => {
+                if stored != payload_hash {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        Json(ApiErrorBody {
+                            code: "IDEMPOTENCY_PAYLOAD_CONFLICT",
+                            message_dari: "کلید یکتا با مبلغ یا پارامتر متفاوت تکرار شده است"
+                                .into(),
+                        }),
+                    ));
+                }
+                return Err((
+                    StatusCode::CONFLICT,
+                    Json(ApiErrorBody {
+                        code: "IDEMPOTENCY_IN_PROGRESS",
+                        message_dari: "درخواست مشابه هم‌اکنون در حال پردازش است؛ لحظه‌ای صبر کنید"
+                            .into(),
+                    }),
+                ));
+            }
+            IdempotencyEntry::Completed {
+                payload_hash: stored,
+                status_code,
+                body,
+            } => {
+                if stored != payload_hash {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        Json(ApiErrorBody {
+                            code: "IDEMPOTENCY_PAYLOAD_CONFLICT",
+                            message_dari: "کلید یکتا با مبلغ یا گیرنده متفاوت تکرار شده است"
+                                .into(),
+                        }),
+                    ));
+                }
+                let st = StatusCode::from_u16(*status_code).unwrap_or(StatusCode::OK);
+                return Ok(IdempotencyReservation::Replay(st, body.clone()));
+            }
+        }
+    }
+    cache.insert(
+        map_key,
+        IdempotencyEntry::InProgress {
+            payload_hash: payload_hash.to_string(),
+        },
+    );
+    Ok(IdempotencyReservation::Acquired)
+}
+
+async fn complete_idempotency(
+    state: &AppState,
+    user_id: Uuid,
+    key: &str,
+    payload_hash: String,
+    status_code: StatusCode,
+    body: serde_json::Value,
+) {
+    state.idempotency_cache.write().await.insert(
+        (user_id, key.to_string()),
+        IdempotencyEntry::Completed {
+            payload_hash,
+            status_code: status_code.as_u16(),
+            body,
+        },
+    );
+}
+
+async fn release_idempotency(state: &AppState, user_id: Uuid, key: &str) {
+    state
+        .idempotency_cache
+        .write()
+        .await
+        .remove(&(user_id, key.to_string()));
+}
+
 async fn security_self_test() -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    if is_production_env() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "SELFTEST_DISABLED_IN_PRODUCTION",
+                message_dari: "مسیر آزمون امنیتی در محیط عملیاتی غیرفعال است".into(),
+            }),
+        ));
+    }
     let key_seed = [0x33u8; 32];
     let sk = SigningKey::from_bytes((&key_seed).into()).unwrap();
     let spki = sk.verifying_key().to_public_key_der().unwrap();
@@ -597,6 +744,24 @@ async fn verify_sms_otp_and_bind(
         _ => None,
     };
 
+    let otp_bucket = format!("otp:{normalized_phone}");
+    if let Err(retry_secs) = state
+        .credential_lockout
+        .read()
+        .await
+        .check_allowed(&otp_bucket, Utc::now())
+    {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiErrorBody {
+                code: "OTP_PROGRESSIVE_LOCKOUT",
+                message_dari: format!(
+                    "به دلیل تلاش‌های ناموفق متوالی، تأیید کد تا {retry_secs} ثانیه محدود شده است"
+                ),
+            }),
+        ));
+    }
+
     let bound = {
         let mut map = state.otp_challenges.write().await;
         let challenge = map.get_mut(&normalized_phone).ok_or_else(|| {
@@ -608,23 +773,35 @@ async fn verify_sms_otp_and_bind(
                 }),
             )
         })?;
-        state
-            .auth_app
-            .verify_and_bind_device(
-                challenge,
-                &req.otp_code,
-                req.hardware_backing.as_deref().unwrap_or("STRONGBOX"),
-                req.ec_p256_public_key_spki_b64.clone(),
-            )
-            .map_err(|e| {
-                (
+        match state.auth_app.verify_and_bind_device(
+            challenge,
+            &req.otp_code,
+            req.hardware_backing.as_deref().unwrap_or("STRONGBOX"),
+            req.ec_p256_public_key_spki_b64.clone(),
+        ) {
+            Ok(b) => {
+                state
+                    .credential_lockout
+                    .write()
+                    .await
+                    .record_success(&otp_bucket);
+                b
+            }
+            Err(e) => {
+                state
+                    .credential_lockout
+                    .write()
+                    .await
+                    .record_failure(&otp_bucket, Utc::now());
+                return Err((
                     StatusCode::UNAUTHORIZED,
                     Json(ApiErrorBody {
                         code: "OTP_VERIFY_FAILED",
                         message_dari: e.to_string(),
                     }),
-                )
-            })?
+                ));
+            }
+        }
     };
 
     // Map MSISDN deterministically to a personal TigerBeetle account without arbitrary re-minting
@@ -636,7 +813,16 @@ async fn verify_sms_otp_and_bind(
         20_000_u128 + u128::from(low64 % 900_000_000)
     };
 
-    let _ = state.ledger.ensure_account(tb_account_id, 865_600).await;
+    // Never mint arbitrary free balances for new accounts; new accounts start at 0 Puls.
+    let initial_credit_puls = if tb_account_id == 10_001_u128 && !is_production_env() {
+        865_600
+    } else {
+        0
+    };
+    let _ = state
+        .ledger
+        .ensure_account(tb_account_id, initial_credit_puls)
+        .await;
 
     let last4 = &normalized_phone[normalized_phone.len() - 4..];
     let profile = {
@@ -655,6 +841,9 @@ async fn verify_sms_otp_and_bind(
                 spent_today_afn: 0,
                 spent_month_afn: 0,
                 public_key_spki_der: spki_der.clone(),
+                sim_swap_bound_at: Some(Utc::now()),
+                recent_inbounds: Vec::new(),
+                recent_outbounds: Vec::new(),
                 rewards: RewardsProfile {
                     xp: 0,
                     streak_days: 1,
@@ -668,8 +857,11 @@ async fn verify_sms_otp_and_bind(
                     },
                 },
             });
-        if spki_der.is_some() {
-            entry.public_key_spki_der = spki_der;
+        if let Some(new_spki) = spki_der {
+            if entry.public_key_spki_der.as_ref() != Some(&new_spki) {
+                entry.public_key_spki_der = Some(new_spki);
+                entry.sim_swap_bound_at = Some(Utc::now());
+            }
         }
         entry.clone()
     };
@@ -776,20 +968,41 @@ async fn reconcile_wallet_balance(
         )
     })?;
 
-    let (pg_projected_afn, pg_pending_afn) = if let Some(pg) = &state.pg {
-        match pg.fetch_wallet_projection(claims.user_id, tb_account_id).await {
-            Ok(Some(row)) => (row.posted_balance_afn, row.pending_debits_afn),
-            _ => (
-                ((acc.credits_posted.saturating_sub(acc.debits_posted)) / PULS_PER_AFN) as i64,
-                (acc.debits_pending / PULS_PER_AFN) as i64,
-            ),
-        }
-    } else {
-        (
-            ((acc.credits_posted.saturating_sub(acc.debits_posted)) / PULS_PER_AFN) as i64,
-            (acc.debits_pending / PULS_PER_AFN) as i64,
-        )
+    let Some(pg) = &state.pg else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ApiErrorBody {
+                code: "RECONCILIATION_DB_UNAVAILABLE",
+                message_dari: "پایگاه داده تطبیق در دسترس نیست؛ بررسی مغایرت ممکن نشد".into(),
+            }),
+        ));
     };
+
+    let (pg_projected_afn, pg_pending_afn) = match pg
+        .fetch_wallet_projection(claims.user_id, tb_account_id)
+        .await
+    {
+        Ok(Some(row)) => (row.posted_balance_afn, row.pending_debits_afn),
+        Ok(None) => {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(ApiErrorBody {
+                    code: "RECONCILIATION_PROJECTION_MISSING",
+                    message_dari: "رکورد تطبیق کیف‌پول در پایگاه داده یافت نشد".into(),
+                }),
+            ));
+        }
+        Err(_) => {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiErrorBody {
+                    code: "RECONCILIATION_DB_ERROR",
+                    message_dari: "خطا در خواندن جدول تطبیق حساب".into(),
+                }),
+            ));
+        }
+    };
+    let _ = acc;
 
     let verdict = state
         .ledger_app
@@ -917,6 +1130,10 @@ async fn initiate_transfer(
         )
     })?;
 
+    // Per-account exclusive serializer prevents HTTP/2 single-packet race bursts
+    let account_mutex = acquire_account_lock(&state, claims.tb_account_id).await;
+    let _account_guard = account_mutex.lock().await;
+
     let sender_profile = state
         .users_by_tb_id
         .read()
@@ -933,7 +1150,27 @@ async fn initiate_transfer(
             )
         })?;
 
-    // Verify hardware ECDSA P-256 signature if user bound an HSM/Secure Enclave key
+    if req.recipient_tb_account_id == claims.tb_account_id {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                code: "SELF_TRANSFER_FORBIDDEN",
+                message_dari: "انتقال وجه به حساب خودتان مجاز نیست".into(),
+            }),
+        ));
+    }
+    if is_system_clearing_account(req.recipient_tb_account_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "SYSTEM_ACCOUNT_RESTRICTED",
+                message_dari: "انتقال مستقیم به حساب‌های تسویه سیستمی مجاز نیست".into(),
+            }),
+        ));
+    }
+
+    // Verify hardware ECDSA P-256 signature if user bound an HSM/Secure Enclave key;
+    // never mark unattested sessions as hardware-attested.
     let device_attested = if let Some(spki_der) = &sender_profile.public_key_spki_der {
         let sig_b64 = headers
             .get("X-PBank-Device-Sig")
@@ -974,7 +1211,7 @@ async fn initiate_transfer(
         })?;
         true
     } else {
-        true
+        false
     };
 
     let payload_hash = PostgresStore::hash_request_payload(
@@ -985,22 +1222,92 @@ async fn initiate_transfer(
         .as_bytes(),
     );
 
-    if let Some((stored_hash, cached)) = state
-        .idempotency_cache
-        .read()
-        .await
-        .get(&(claims.user_id, idempotency_key))
+    let idem_scope = format!("transfer:{idempotency_key}");
+    if let IdempotencyReservation::Replay(st, cached_body) =
+        reserve_idempotency(&state, claims.user_id, &idem_scope, &payload_hash).await?
     {
-        if stored_hash != &payload_hash {
+        return Ok((st, Json(cached_body)));
+    }
+
+    // Atomically reserve DAB daily/monthly quota under write lock BEFORE ledger execution
+    // so concurrent requests cannot race past daily/monthly KYC spending caps.
+    let (reserved_today_before, reserved_month_before, sender_tier) = {
+        let mut users = state.users_by_tb_id.write().await;
+        let Some(u) = users.get_mut(&claims.tb_account_id) else {
+            drop(users);
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
             return Err((
-                StatusCode::CONFLICT,
+                StatusCode::FORBIDDEN,
                 Json(ApiErrorBody {
-                    code: "IDEMPOTENCY_PAYLOAD_CONFLICT",
-                    message_dari: "کلید یکتا با مبلغ یا گیرنده متفاوت تکرار شده است".into(),
+                    code: "SENDER_ACCOUNT_NOT_FOUND",
+                    message_dari: "حساب فرستنده یافت نشد".into(),
                 }),
             ));
+        };
+        let before_today = u.spent_today_afn;
+        let before_month = u.spent_month_afn;
+        u.spent_today_afn = u.spent_today_afn.saturating_add(req.amount_afn);
+        u.spent_month_afn = u.spent_month_afn.saturating_add(req.amount_afn);
+        (before_today, before_month, u.kyc_tier)
+    };
+
+    // Enforce AIB / DAB / FinTRACA sanctions, 500k LCTR, SIM-swap 24h cooling-off & pass-through mule checks
+    let now_utc = Utc::now();
+    let burst_cutoff = now_utc - chrono::Duration::minutes(15);
+    let recent_15m_in: u64 = sender_profile
+        .recent_inbounds
+        .iter()
+        .filter(|(t, _)| *t >= burst_cutoff)
+        .map(|(_, amt)| *amt)
+        .sum();
+    let recent_15m_out: u64 = sender_profile
+        .recent_outbounds
+        .iter()
+        .filter(|(t, _)| *t >= burst_cutoff)
+        .map(|(_, amt)| *amt)
+        .sum();
+    let recipient_label = state
+        .users_by_tb_id
+        .read()
+        .await
+        .get(&req.recipient_tb_account_id)
+        .map(|u| format!("{} {}", u.full_name_dari, u.pbank_alias))
+        .unwrap_or_else(|| format!("account:{}", req.recipient_tb_account_id));
+    let afghan_compliance = evaluate_aib_fintraca_transfer(
+        req.amount_afn,
+        reserved_today_before,
+        &recipient_label,
+        &req.memo,
+        now_utc,
+        sender_profile.sim_swap_bound_at,
+        recent_15m_in,
+        recent_15m_out,
+    );
+    if !afghan_compliance.allowed {
+        if let Some(u) = state.users_by_tb_id.write().await.get_mut(&claims.tb_account_id) {
+            u.spent_today_afn = u.spent_today_afn.saturating_sub(req.amount_afn);
+            u.spent_month_afn = u.spent_month_afn.saturating_sub(req.amount_afn);
         }
-        return Ok((StatusCode::OK, Json(cached.clone())));
+        release_idempotency(&state, claims.user_id, &idem_scope).await;
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "AFGHAN_COMPLIANCE_BLOCKED",
+                message_dari: afghan_compliance
+                    .message_dari
+                    .unwrap_or_else(|| "تراکنش توسط سامانه انطباق و ضدتقلب مسدود شد".into()),
+            }),
+        ));
+    }
+    if afghan_compliance.requires_lctr_500k || afghan_compliance.requires_str {
+        tracing::warn!(
+            user_id = %claims.user_id,
+            amount_afn = req.amount_afn,
+            lctr_500k = afghan_compliance.requires_lctr_500k,
+            str_required = afghan_compliance.requires_str,
+            flags = ?afghan_compliance.risk_flags,
+            "FinTRACA statutory compliance report queued (10-year retention)"
+        );
     }
 
     let velocity = if let Some(valkey) = &state.valkey {
@@ -1026,39 +1333,52 @@ async fn initiate_transfer(
         recipient_is_new: req.recipient_is_new,
         device_attested,
         compliance_ctx: ComplianceContext {
-            tier: sender_profile.kyc_tier,
-            spent_today_afn: sender_profile.spent_today_afn,
-            spent_month_afn: sender_profile.spent_month_afn,
+            tier: sender_tier,
+            spent_today_afn: reserved_today_before,
+            spent_month_afn: reserved_month_before,
             recipient_is_new: req.recipient_is_new,
             device_attested,
             velocity_last_hour: velocity,
         },
     };
 
-    let (receipt, outbox_event) = state.transfers.initiate_p2p_transfer(cmd).await.map_err(|e| {
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(ApiErrorBody {
-                code: "TRANSFER_REJECTED",
-                message_dari: e.to_string(),
-            }),
-        )
-    })?;
-
-    {
-        let mut users = state.users_by_tb_id.write().await;
-        if let Some(u) = users.get_mut(&claims.tb_account_id) {
-            u.spent_today_afn = u.spent_today_afn.saturating_add(req.amount_afn);
-            u.spent_month_afn = u.spent_month_afn.saturating_add(req.amount_afn);
+    let (receipt, outbox_event) = match state.transfers.initiate_p2p_transfer(cmd).await {
+        Ok(res) => res,
+        Err(e) => {
+            // Roll back reserved DAB quota and release in-progress idempotency slot
+            if let Some(u) = state.users_by_tb_id.write().await.get_mut(&claims.tb_account_id) {
+                u.spent_today_afn = u.spent_today_afn.saturating_sub(req.amount_afn);
+                u.spent_month_afn = u.spent_month_afn.saturating_sub(req.amount_afn);
+            }
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(ApiErrorBody {
+                    code: "TRANSFER_REJECTED",
+                    message_dari: e.to_string(),
+                }),
+            ));
         }
-    }
+    };
+
     state.transfer_owners.write().await.insert(
         receipt.transfer_id,
         (claims.user_id, claims.tb_account_id, req.amount_afn),
     );
+    {
+        let mut users = state.users_by_tb_id.write().await;
+        if let Some(sender) = users.get_mut(&claims.tb_account_id) {
+            sender.recent_outbounds.push((now_utc, req.amount_afn));
+            sender.recent_outbounds.retain(|(t, _)| *t >= burst_cutoff);
+        }
+        if let Some(recipient) = users.get_mut(&req.recipient_tb_account_id) {
+            recipient.recent_inbounds.push((now_utc, req.amount_afn));
+            recipient.recent_inbounds.retain(|(t, _)| *t >= burst_cutoff);
+        }
+    }
 
+    let receipt_json = serde_json::to_value(&receipt).unwrap_or_default();
     if let Some(pg) = &state.pg {
-        let receipt_json = serde_json::to_value(&receipt).unwrap_or_default();
         let _ = pg
             .record_transfer_with_outbox(
                 claims.user_id,
@@ -1080,11 +1400,15 @@ async fn initiate_transfer(
             .await;
     }
 
-    state
-        .idempotency_cache
-        .write()
-        .await
-        .insert((claims.user_id, idempotency_key), (payload_hash, receipt.clone()));
+    complete_idempotency(
+        &state,
+        claims.user_id,
+        &idem_scope,
+        payload_hash,
+        StatusCode::CREATED,
+        receipt_json.clone(),
+    )
+    .await;
 
     let _ = state.realtime_tx.send(TenantRealtimeEnvelope {
         target_user_ids: vec![claims.user_id, recipient_user_id],
@@ -1092,7 +1416,7 @@ async fn initiate_transfer(
         payload: outbox_event.payload,
     });
 
-    Ok((StatusCode::CREATED, Json(receipt)))
+    Ok((StatusCode::CREATED, Json(receipt_json)))
 }
 
 async fn undo_transfer(
@@ -1224,6 +1548,31 @@ async fn execute_topup(
     Json(req): Json<TopUpRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = require_auth(&state, &headers)?;
+    let account_mutex = acquire_account_lock(&state, claims.tb_account_id).await;
+    let _account_guard = account_mutex.lock().await;
+    let idem_raw = headers
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "MISSING_IDEMPOTENCY_KEY",
+                    message_dari: "کلید یکتای Idempotency-Key برای خرید کریدت الزامی است".into(),
+                }),
+            )
+        })?;
+    let payload_hash = PostgresStore::hash_request_payload(
+        format!("topup:{}:{}:{}", claims.tb_account_id, req.phone, req.amount_afn).as_bytes(),
+    );
+    let idem_scope = format!("topup:{idem_raw}");
+    if let IdempotencyReservation::Replay(st, cached) =
+        reserve_idempotency(&state, claims.user_id, &idem_scope, &payload_hash).await?
+    {
+        return Ok((st, Json(cached)));
+    }
+
     let is_platinum = state
         .users_by_tb_id
         .read()
@@ -1232,20 +1581,34 @@ async fn execute_topup(
         .map(|u| u.is_premium)
         .unwrap_or(false);
 
-    let receipt = state
+    let receipt = match state
         .utilities
         .execute_mobile_topup(claims.tb_account_id, &req.phone, req.amount_afn, is_platinum)
         .await
-        .map_err(|e| {
-            (
+    {
+        Ok(r) => r,
+        Err(e) => {
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ApiErrorBody {
                     code: "TOPUP_FAILED",
                     message_dari: e.to_string(),
                 }),
-            )
-        })?;
-    Ok((StatusCode::CREATED, Json(receipt)))
+            ));
+        }
+    };
+    let body = serde_json::to_value(&receipt).unwrap_or_default();
+    complete_idempotency(
+        &state,
+        claims.user_id,
+        &idem_scope,
+        payload_hash,
+        StatusCode::CREATED,
+        body.clone(),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 async fn breshna_quote(
@@ -1287,6 +1650,35 @@ async fn execute_breshna(
     Json(req): Json<BreshnaRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = require_auth(&state, &headers)?;
+    let account_mutex = acquire_account_lock(&state, claims.tb_account_id).await;
+    let _account_guard = account_mutex.lock().await;
+    let idem_raw = headers
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "MISSING_IDEMPOTENCY_KEY",
+                    message_dari: "کلید یکتای Idempotency-Key برای پرداخت بل برق الزامی است".into(),
+                }),
+            )
+        })?;
+    let payload_hash = PostgresStore::hash_request_payload(
+        format!(
+            "breshna:{}:{}:{}",
+            claims.tb_account_id, req.meter_number, req.bill_amount_afn
+        )
+        .as_bytes(),
+    );
+    let idem_scope = format!("breshna:{idem_raw}");
+    if let IdempotencyReservation::Replay(st, cached) =
+        reserve_idempotency(&state, claims.user_id, &idem_scope, &payload_hash).await?
+    {
+        return Ok((st, Json(cached)));
+    }
+
     let is_premium_or_platinum = state
         .users_by_tb_id
         .read()
@@ -1295,7 +1687,7 @@ async fn execute_breshna(
         .map(|u| u.is_premium)
         .unwrap_or(false);
 
-    let receipt = state
+    let receipt = match state
         .utilities
         .execute_breshna_payment(
             claims.tb_account_id,
@@ -1304,16 +1696,30 @@ async fn execute_breshna(
             is_premium_or_platinum,
         )
         .await
-        .map_err(|e| {
-            (
+    {
+        Ok(r) => r,
+        Err(e) => {
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ApiErrorBody {
                     code: "BRESHNA_FAILED",
                     message_dari: e.to_string(),
                 }),
-            )
-        })?;
-    Ok((StatusCode::CREATED, Json(receipt)))
+            ));
+        }
+    };
+    let body = serde_json::to_value(&receipt).unwrap_or_default();
+    complete_idempotency(
+        &state,
+        claims.user_id,
+        &idem_scope,
+        payload_hash,
+        StatusCode::CREATED,
+        body.clone(),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 async fn start_kyc_session(
@@ -1444,15 +1850,62 @@ async fn link_white_card(
     Json(req): Json<LinkWhiteCardRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = require_auth(&state, &headers)?;
-    let profile = WhiteCardApplicationService::link_white_card(&req.pan, &req.pin).map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
+    let card_bucket = format!("card_bind:{}", claims.user_id);
+    if let Err(retry_secs) = state
+        .credential_lockout
+        .read()
+        .await
+        .check_allowed(&card_bucket, Utc::now())
+    {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
             Json(ApiErrorBody {
-                code: "WHITE_CARD_INVALID",
-                message_dari: e.to_string(),
+                code: "CARDING_VELOCITY_LOCKOUT",
+                message_dari: format!(
+                    "به دلیل تلاش‌های ناموفق متوالی ثبت کارت، دسترسی تا {retry_secs} ثانیه محدود شد"
+                ),
             }),
-        )
-    })?;
+        ));
+    }
+    let profile = match WhiteCardApplicationService::link_white_card(&req.pan, &req.pin) {
+        Ok(p) => {
+            state
+                .credential_lockout
+                .write()
+                .await
+                .record_success(&card_bucket);
+            p
+        }
+        Err(e) => {
+            state
+                .credential_lockout
+                .write()
+                .await
+                .record_failure(&card_bucket, Utc::now());
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "WHITE_CARD_INVALID",
+                    message_dari: e.to_string(),
+                }),
+            ));
+        }
+    };
+    let clean_pan: String = req.pan.chars().filter(|c| c.is_ascii_digit()).collect();
+    let pan_hash = hex::encode(Sha256::digest(clean_pan.as_bytes()));
+    {
+        let mut bound_pans = state.bound_card_pan_hashes.write().await;
+        if !bound_pans.insert(pan_hash) {
+            return Err((
+                StatusCode::CONFLICT,
+                Json(ApiErrorBody {
+                    code: "CARD_ALREADY_BOUND",
+                    message_dari: "این کارت سفید قبلاً به یک حساب متصل شده و قابل ثبت مجدد نیست"
+                        .into(),
+                }),
+            ));
+        }
+    }
     state
         .white_cards
         .write()
@@ -1504,31 +1957,79 @@ async fn claim_rewards_vault(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = require_auth(&state, &headers)?;
-    let mut users = state.users_by_tb_id.write().await;
-    let user = users.get_mut(&claims.tb_account_id).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(ApiErrorBody {
-                code: "USER_NOT_FOUND",
-                message_dari: "حساب کاربری یافت نشد".into(),
-            }),
-        )
-    })?;
+    let account_mutex = acquire_account_lock(&state, claims.tb_account_id).await;
+    let _account_guard = account_mutex.lock().await;
+    let idem_raw = headers
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("default-claim");
+    let payload_hash = PostgresStore::hash_request_payload(
+        format!("rewards_claim:{}:{}", claims.tb_account_id, idem_raw).as_bytes(),
+    );
+    let idem_scope = format!("rewards:{idem_raw}");
+    if let IdempotencyReservation::Replay(st, cached) =
+        reserve_idempotency(&state, claims.user_id, &idem_scope, &payload_hash).await?
+    {
+        return Ok((st, Json(cached)));
+    }
 
-    let receipt = state
+    // Snapshot & zero claimable vault under short write lock; release lock BEFORE ledger IO
+    let (prev_rewards, mut working_rewards) = {
+        let mut users = state.users_by_tb_id.write().await;
+        let Some(user) = users.get_mut(&claims.tb_account_id) else {
+            drop(users);
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(ApiErrorBody {
+                    code: "USER_NOT_FOUND",
+                    message_dari: "حساب کاربری یافت نشد".into(),
+                }),
+            ));
+        };
+        let snapshot = user.rewards.clone();
+        let working = user.rewards.clone();
+        user.rewards.claimable_vault_afn = 0;
+        (snapshot, working)
+    };
+
+    let receipt = match state
         .rewards
-        .execute_instant_claim(claims.tb_account_id, &mut user.rewards)
+        .execute_instant_claim(claims.tb_account_id, &mut working_rewards)
         .await
-        .map_err(|e| {
-            (
+    {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(user) = state.users_by_tb_id.write().await.get_mut(&claims.tb_account_id) {
+                user.rewards = prev_rewards;
+            }
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ApiErrorBody {
                     code: "REWARDS_CLAIM_FAILED",
                     message_dari: e.to_string(),
                 }),
-            )
-        })?;
-    Ok(Json(receipt))
+            ));
+        }
+    };
+
+    if let Some(user) = state.users_by_tb_id.write().await.get_mut(&claims.tb_account_id) {
+        user.rewards = working_rewards;
+    }
+
+    let body = serde_json::to_value(&receipt).unwrap_or_default();
+    complete_idempotency(
+        &state,
+        claims.user_id,
+        &idem_scope,
+        payload_hash,
+        StatusCode::OK,
+        body.clone(),
+    )
+    .await;
+    Ok((StatusCode::OK, Json(body)))
 }
 
 async fn list_premium_plans() -> impl IntoResponse {
@@ -1561,19 +2062,53 @@ async fn activate_premium_plan(
     Json(req): Json<ActivatePremiumRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = require_auth(&state, &headers)?;
-    let receipt = state
+    let account_mutex = acquire_account_lock(&state, claims.tb_account_id).await;
+    let _account_guard = account_mutex.lock().await;
+    let idem_raw = headers
+        .get("Idempotency-Key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "MISSING_IDEMPOTENCY_KEY",
+                    message_dari: "کلید یکتای Idempotency-Key برای فعال‌سازی پریمیوم الزامی است"
+                        .into(),
+                }),
+            )
+        })?;
+    let payload_hash = PostgresStore::hash_request_payload(
+        format!(
+            "premium:{}:{:?}:{:?}",
+            claims.tb_account_id, req.plan, req.requested_alias
+        )
+        .as_bytes(),
+    );
+    let idem_scope = format!("premium:{idem_raw}");
+    if let IdempotencyReservation::Replay(st, cached) =
+        reserve_idempotency(&state, claims.user_id, &idem_scope, &payload_hash).await?
+    {
+        return Ok((st, Json(cached)));
+    }
+
+    let receipt = match state
         .premium
         .activate_plan(claims.tb_account_id, req.plan, req.requested_alias.clone())
         .await
-        .map_err(|e| {
-            (
+    {
+        Ok(r) => r,
+        Err(e) => {
+            release_idempotency(&state, claims.user_id, &idem_scope).await;
+            return Err((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 Json(ApiErrorBody {
                     code: "PREMIUM_ACTIVATION_FAILED",
                     message_dari: e.to_string(),
                 }),
-            )
-        })?;
+            ));
+        }
+    };
 
     if let Some(u) = state.users_by_tb_id.write().await.get_mut(&claims.tb_account_id) {
         u.is_premium = true;
@@ -1582,7 +2117,17 @@ async fn activate_premium_plan(
         }
     }
 
-    Ok((StatusCode::CREATED, Json(receipt)))
+    let body = serde_json::to_value(&receipt).unwrap_or_default();
+    complete_idempotency(
+        &state,
+        claims.user_id,
+        &idem_scope,
+        payload_hash,
+        StatusCode::CREATED,
+        body.clone(),
+    )
+    .await;
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 async fn realtime_ws_handler(
@@ -1592,6 +2137,15 @@ async fn realtime_ws_handler(
     State(state): State<AppState>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
     let claims = if let Some(tok) = query.token {
+        if is_production_env() {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(ApiErrorBody {
+                    code: "WS_QUERY_TOKEN_FORBIDDEN",
+                    message_dari: "ارسال توکن در نشانی وب‌سوکت در محیط عملیاتی مجاز نیست".into(),
+                }),
+            ));
+        }
         state.token_signer.verify_token(&tok).map_err(|msg| {
             (
                 StatusCode::UNAUTHORIZED,

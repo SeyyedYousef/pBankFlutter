@@ -7,17 +7,29 @@
     <key>CFBundleIdentifier</key>
     <string>af.pbank.app</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
     <key>FLTEnableImpeller</key>
     <true/>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>UIApplicationSupportsIndirectInputEvents</key>
+    <true/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <!-- Explicit least-privilege iOS usage descriptions (zero blanket Contacts/Location/Microphone permissions) -->
     <key>NSFaceIDUsageDescription</key>
     <string>پی‌بانک از Face ID برای امضای سخت‌افزاری تراکنش‌ها و محافظت از حساب شما استفاده می‌کند.</string>
     <key>NSCameraUsageDescription</key>
     <string>دسترسی به کمره برای ثبت تصویر تذکره الکترونیکی، سلفی زنده احراز هویت و اسکن کد QR ضروری است.</string>
+    <key>NFCReaderUsageDescription</key>
+    <string>پی‌بانک از سنسور NFC برای خواندن چیپ امنیتی تذکره الکترونیکی و تأیید اصالت هویت استفاده می‌کند.</string>
+    <!-- Strict App Transport Security: TLS 1.3 + Dual SPKI Certificate Pinning (Primary + Backup per Apple ATS spec) -->
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
@@ -28,11 +40,35 @@
             <dict>
                 <key>NSIncludesSubdomains</key>
                 <true/>
+                <key>NSExceptionMinimumTLSVersion</key>
+                <string>TLSv1.3</string>
                 <key>NSPinnedLeafIdentities</key>
                 <array>
                     <dict>
                         <key>SPKI-SHA256-BASE64</key>
                         <string>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</string>
+                    </dict>
+                    <dict>
+                        <key>SPKI-SHA256-BASE64</key>
+                        <string>YLh1dUR9y6Kja30RrAn7JKnbQG/uEtLMkBgFF2Fuihg=</string>
+                    </dict>
+                </array>
+            </dict>
+            <key>pay.pbank.af</key>
+            <dict>
+                <key>NSIncludesSubdomains</key>
+                <true/>
+                <key>NSExceptionMinimumTLSVersion</key>
+                <string>TLSv1.3</string>
+                <key>NSPinnedLeafIdentities</key>
+                <array>
+                    <dict>
+                        <key>SPKI-SHA256-BASE64</key>
+                        <string>47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</string>
+                    </dict>
+                    <dict>
+                        <key>SPKI-SHA256-BASE64</key>
+                        <string>YLh1dUR9y6Kja30RrAn7JKnbQG/uEtLMkBgFF2Fuihg=</string>
                     </dict>
                 </array>
             </dict>
