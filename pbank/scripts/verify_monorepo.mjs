@@ -146,7 +146,8 @@ const REQUIRED_FILES = [
   'infra/k8s/pbank-pdb-and-ingress.yaml',
   'infra/well-known/assetlinks.json',
   'infra/well-known/apple-app-site-association',
-  '.github/workflows/ci.yml',
+  'infra/ci-workflows/ci.yml',
+  'infra/ci-workflows/build_pbank_apk.yml',
   'ARCHITECTURE.md',
   'README.md',
 ];

@@ -1,11 +1,34 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import {
+  DEMO_ADMIN_PROFILES,
+  PBankBackOfficeEngine,
+  buildPacs008Xml,
+  packIso8583Wire,
+  unpackIso8583Wire,
+  type AdminPrincipal,
+  type DecisionRule,
+  type KycCaseStatus,
+  type SupportTicket,
+} from './pbank/backoffice/engine.js';
 
 const PERSISTED_PREVIEW_DIR = path.resolve(process.cwd(), 'flutter_preview');
 const FLUTTER_BUILD_DIR = path.resolve(process.cwd(), 'pbank/mobile/build/web');
+const BACKOFFICE_DIR = path.resolve(process.cwd(), 'pbank/backoffice');
+const BACKOFFICE_FONTS_DIR = path.resolve(process.cwd(), 'pbank/mobile/assets/fonts');
+const ALLOWED_ADMIN_FONTS = new Set([
+  'Vazirmatn-Regular.ttf',
+  'Vazirmatn-Medium.ttf',
+  'Vazirmatn-SemiBold.ttf',
+  'Vazirmatn-Bold.ttf',
+  'PlusJakartaSans-Medium.ttf',
+  'PlusJakartaSans-Bold.ttf',
+  'JetBrainsMono-Medium.ttf',
+]);
 
 function resolveBundleDir(): string {
   if (fs.existsSync(path.join(PERSISTED_PREVIEW_DIR, 'index.html'))) {
@@ -169,9 +192,32 @@ export function resolveSafeBundleFile(
   return { status: 'ok', filePath: realCandidate, relPath };
 }
 
+function classifyAdminErrorStatus(message: string): number {
+  if (
+    message.includes('مجوز') ||
+    message.includes('فقط افسر') ||
+    message.includes('فقط مدیر') ||
+    message.includes('اصل کنترل دوگانه')
+  ) {
+    return 403;
+  }
+  if (message.includes('توکن') || message.includes('MFA') || message.includes('امضای')) {
+    return 401;
+  }
+  return 400;
+}
+
 export function createFlutterMobileApp() {
   const app = express();
   app.disable('x-powered-by');
+
+  const backOfficeEngine = new PBankBackOfficeEngine({
+    stateFilePath:
+      process.env.PBANK_BACKOFFICE_STATE_PATH === 'memory'
+        ? null
+        : process.env.PBANK_BACKOFFICE_STATE_PATH ||
+          path.join(os.tmpdir(), 'pbank_backoffice_runtime_state.json'),
+  });
 
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -210,8 +256,302 @@ export function createFlutterMobileApp() {
       status: bundleReady ? 'ok' : 'building',
       engine: 'flutter',
       bundleDir: path.basename(bundleDir),
+      backofficeConsole: '/admin',
     });
   });
+
+  // Back-Office Operations Console static UI & local fonts
+  app.get(['/admin', '/admin/'], (req: Request, res: Response) => {
+    const indexFile = path.join(BACKOFFICE_DIR, 'index.html');
+    if (!fs.existsSync(indexFile)) {
+      res.status(404).type('text/plain').send('Back-Office console not found');
+      return;
+    }
+    sendFileWithCompression(req, res, indexFile, true);
+  });
+
+  app.get('/admin/app.js', (req: Request, res: Response) => {
+    const appJs = path.join(BACKOFFICE_DIR, 'app.js');
+    if (!fs.existsSync(appJs)) {
+      res.status(404).type('text/plain').send('Back-Office script not found');
+      return;
+    }
+    sendFileWithCompression(req, res, appJs, true);
+  });
+
+  app.get('/admin/fonts/:file', (req: Request, res: Response) => {
+    const file = String(req.params.file || '');
+    if (!ALLOWED_ADMIN_FONTS.has(file)) {
+      res.status(404).type('text/plain').send('Font not found');
+      return;
+    }
+    const fontPath = path.join(BACKOFFICE_FONTS_DIR, file);
+    if (!fs.existsSync(fontPath)) {
+      res.status(404).type('text/plain').send('Font missing');
+      return;
+    }
+    sendFileWithCompression(req, res, fontPath, false);
+  });
+
+  // Back-Office Authenticated API Router
+  const adminRouter = express.Router();
+  adminRouter.use(express.json({ limit: '256kb' }));
+
+  const requireAdminPrincipal = (req: Request, res: Response): AdminPrincipal | null => {
+    const token = String(req.header('x-pbank-admin-token') || '');
+    if (!token) {
+      res.status(401).json({ error: 'توکن احراز هویت مدیریت (X-PBank-Admin-Token) ارسال نشده است' });
+      return null;
+    }
+    try {
+      return backOfficeEngine.verifyAdminToken(token);
+    } catch (err) {
+      res.status(401).json({ error: err instanceof Error ? err.message : 'توکن نامعتبر است' });
+      return null;
+    }
+  };
+
+  adminRouter.post('/session', (req: Request, res: Response) => {
+    const profileKey = String(req.body?.profileKey || 'super_admin');
+    const baseProfile = DEMO_ADMIN_PROFILES[profileKey];
+    if (!baseProfile) {
+      res.status(400).json({ error: 'پروفایل اپراتور انتخاب‌شده معتبر نیست' });
+      return;
+    }
+    const mfaVerified =
+      typeof req.body?.mfaVerified === 'boolean' ? req.body.mfaVerified : baseProfile.mfaVerified;
+    const principal: AdminPrincipal = {
+      ...baseProfile,
+      mfaVerified,
+      expUnix: Math.floor(Date.now() / 1000) + 3600,
+    };
+    const token = backOfficeEngine.issueAdminToken(principal);
+    res.status(200).json({ token, principal });
+  });
+
+  adminRouter.get('/overview', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    res.status(200).json(backOfficeEngine.getOverview());
+  });
+
+  adminRouter.post('/aml/screen', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const fullName = String(req.body?.fullName || '').trim();
+      if (fullName.length < 2 || fullName.length > 120) {
+        res.status(400).json({ error: 'نام کامل مشتری باید بین ۲ تا ۱۲۰ کاراکتر باشد' });
+        return;
+      }
+      const documentId =
+        typeof req.body?.documentId === 'string' ? req.body.documentId.trim() : undefined;
+      const requestedTier = Number(req.body?.requestedTier || 2);
+      const result = backOfficeEngine.runWatchmanAndCreateCase(
+        principal,
+        fullName,
+        documentId,
+        requestedTier
+      );
+      res.status(200).json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در غربالگری Watchman';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/kyc/cases/:caseId/decision', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const caseId = String(req.params.caseId || '');
+      const targetStatus = String(req.body?.targetStatus || '') as KycCaseStatus;
+      if (!['approved', 'rejected', 'escalated_to_mlro', 'pending_manual_review'].includes(targetStatus)) {
+        res.status(400).json({ error: 'وضعیت مقصد پرونده KYC معتبر نیست' });
+        return;
+      }
+      const note = String(req.body?.note || '');
+      const updatedCase = backOfficeEngine.decideKycCase(principal, caseId, targetStatus, note);
+      res.status(200).json({ case: updatedCase });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در تصمیم‌گیری پرونده KYC';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/accounts/:tbAccountId/freeze', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const tbAccountId = String(req.params.tbAccountId || '');
+      const freeze = Boolean(req.body?.freeze);
+      const reason = String(req.body?.reason || '');
+      const account = backOfficeEngine.setAccountFreeze(principal, tbAccountId, freeze, reason);
+      res.status(200).json({ account });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در تغییر وضعیت مسدودی حساب';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/rules/decision-table', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const rules = req.body?.rules as DecisionRule[];
+      const reason = String(req.body?.reason || '');
+      const decisionTable = backOfficeEngine.hotReloadDecisionTable(principal, rules, reason);
+      res.status(200).json({ decisionTable });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در انتشار جدول قوانین';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/rules/evaluate', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    const channel = String(req.body?.channel || 'p2p') as DecisionRule['channel'];
+    const kycTier = Number(req.body?.kycTier || 1);
+    const isPremium = Boolean(req.body?.isPremium);
+    const amountAfn = Number(req.body?.amountAfn || 0);
+    if (!Number.isFinite(amountAfn) || amountAfn <= 0) {
+      res.status(400).json({ error: 'مبلغ تراکنش باید عدد مثبت باشد' });
+      return;
+    }
+    const result = backOfficeEngine.evaluateDecisionRule({
+      channel,
+      kycTier,
+      isPremium,
+      amountAfn,
+    });
+    res.status(200).json(result);
+  });
+
+  adminRouter.post('/sagas/:sagaId/compensate', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const sagaId = String(req.params.sagaId || '');
+      const failureReason = String(req.body?.failureReason || 'rail_timeout');
+      const saga = backOfficeEngine.compensateSaga(principal, sagaId, failureReason);
+      res.status(200).json({ saga });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در اجرای بازگشت جبرانی Saga';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/rails/:railId/event', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const railId = String(req.params.railId || '');
+      const mode = req.body?.mode === 'recover' ? 'recover' : 'trip_failure';
+      const result = backOfficeEngine.recordRailFailureOrReset(principal, railId, mode);
+      res.status(200).json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در کنترل مدار ریل';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/rails/iso8583/pack', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const amountAfn = Math.max(1, Math.floor(Number(req.body?.amountAfn || 25000)));
+      const minorStr = String(amountAfn * 100).padStart(12, '0');
+      const stan = String(Math.floor(Date.now() / 1000) % 999999).padStart(6, '0');
+      const frame = packIso8583Wire('0200', {
+        2: '6037991000001001',
+        3: '000000',
+        4: minorStr,
+        11: stan,
+        41: 'PBANK001',
+        49: '971',
+      });
+      const unpacked = unpackIso8583Wire(frame);
+      res.status(200).json({
+        byteLength: frame.length,
+        wireHex: frame.toString('hex').toUpperCase(),
+        unpacked,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در بسته‌بندی ISO 8583' });
+    }
+  });
+
+  adminRouter.post('/rails/iso20022/pacs008', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    const amountAfn = Math.max(1, Math.floor(Number(req.body?.amountAfn || 25000)));
+    const creditorName = String(req.body?.creditorName || 'شرکت برشنا کابل').slice(0, 120);
+    const creditorBic = String(req.body?.creditorBic || 'AIBAAFKAXXX')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 11) || 'AIBAAFKAXXX';
+    const xml = buildPacs008Xml({
+      msgId: `PBK-${Date.now()}`,
+      debtorName: 'Yousef Motamedi',
+      debtorIban: 'AF93001200004821904000000000',
+      creditorName,
+      creditorIban: 'AF66001200009911002200000001',
+      creditorBic,
+      amountAfn,
+      remittanceInfo: 'DAB RTGS Interbank Settlement via PBank',
+    });
+    res.status(200).json({ xml });
+  });
+
+  adminRouter.post('/kms/demo', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const op = String(req.body?.op || 'encrypt');
+      const aad = String(req.body?.aad || 'tazkira:user_demo');
+      if (op === 'rotate') {
+        const rotated = backOfficeEngine.rotateKmsKey(principal);
+        res.status(200).json(rotated);
+        return;
+      }
+      if (op === 'rewrap') {
+        const oldCt = String(req.body?.ciphertext || '');
+        const newCt = backOfficeEngine.kmsRewrap(aad, oldCt);
+        const decryptedCheck = backOfficeEngine.kmsDecrypt(aad, newCt);
+        res.status(200).json({ ciphertext: newCt, decryptedCheck });
+        return;
+      }
+      const plaintext = String(req.body?.plaintext || '1401-0822-55910');
+      const ciphertext = backOfficeEngine.kmsEncrypt(aad, plaintext);
+      const decryptedCheck = backOfficeEngine.kmsDecrypt(aad, ciphertext);
+      res.status(200).json({ ciphertext, decryptedCheck });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در عملیات KMS';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  adminRouter.post('/support/tickets/:ticketId/reply', (req: Request, res: Response) => {
+    const principal = requireAdminPrincipal(req, res);
+    if (!principal) return;
+    try {
+      const ticketId = String(req.params.ticketId || '');
+      const body = String(req.body?.body || '');
+      const status = String(req.body?.status || 'resolved') as SupportTicket['status'];
+      if (!['open', 'assigned_to_agent', 'resolved', 'closed'].includes(status)) {
+        res.status(400).json({ error: 'وضعیت تکت پشتیبانی معتبر نیست' });
+        return;
+      }
+      const ticket = backOfficeEngine.replySupportTicket(principal, ticketId, body, status);
+      res.status(200).json({ ticket });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'خطا در ثبت پاسخ پشتیبانی';
+      res.status(classifyAdminErrorStatus(msg)).json({ error: msg });
+    }
+  });
+
+  app.use('/api/admin', adminRouter);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {

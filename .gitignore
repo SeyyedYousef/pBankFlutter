@@ -2,6 +2,8 @@ node_modules/
 build/
 dist/
 coverage/
+flutter_preview/
+.playwright-cli/
 .DS_Store
 *.log
 .env*

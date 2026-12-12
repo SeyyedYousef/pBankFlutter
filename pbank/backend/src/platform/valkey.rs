@@ -124,4 +124,116 @@ return count
         let exists: bool = conn.exists(&key).await?;
         Ok(exists)
     }
+
+    /// Layer 2: Distributed single-use FAPI 2.0 DPoP `jti` claim (`SET NX EX`) across all pods.
+    pub async fn claim_dpop_jti_once(
+        &self,
+        jti: &str,
+        ttl_secs: u64,
+    ) -> Result<bool, ValkeyError> {
+        let mut conn = self.conn.clone();
+        let key = format!("pbank:fapi:dpop:jti:{jti}");
+        let acquired: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg("1")
+            .arg("NX")
+            .arg("EX")
+            .arg(ttl_secs.max(30))
+            .query_async(&mut conn)
+            .await?;
+        Ok(acquired.is_some())
+    }
+
+    /// Layer 8: Distributed CrowdSec-style WAF strike & 15-minute IP quarantine across all pods.
+    pub async fn check_or_strike_waf_ip(
+        &self,
+        client_ip: &str,
+        record_strike: bool,
+    ) -> Result<bool, ValkeyError> {
+        let mut conn = self.conn.clone();
+        let ban_key = format!("pbank:waf:ban:{client_ip}");
+        let strike_key = format!("pbank:waf:strikes:{client_ip}");
+        const WAF_LUA: &str = r#"
+local ban_key = KEYS[1]
+local strike_key = KEYS[2]
+local record = tonumber(ARGV[1])
+if redis.call('EXISTS', ban_key) == 1 then
+  return 1
+end
+if record == 1 then
+  local strikes = redis.call('INCR', strike_key)
+  if strikes == 1 then
+    redis.call('EXPIRE', strike_key, 900)
+  end
+  if strikes >= 3 then
+    redis.call('SET', ban_key, '1', 'EX', 900)
+    return 1
+  end
+end
+return 0
+"#;
+        let script = Script::new(WAF_LUA);
+        let is_banned: i32 = script
+            .key(&ban_key)
+            .key(&strike_key)
+            .arg(if record_strike { 1 } else { 0 })
+            .invoke_async(&mut conn)
+            .await?;
+        Ok(is_banned == 1)
+    }
+
+    /// Layer 4: Distributed Marble real-time sliding-window velocity check (60s burst + 1h fan-out + 24h AFN sum).
+    pub async fn record_distributed_velocity(
+        &self,
+        sender_tb_id: u128,
+        recipient_tb_id: u128,
+        amount_afn: u64,
+        now_unix: i64,
+    ) -> Result<(u64, u64, u64), ValkeyError> {
+        let mut conn = self.conn.clone();
+        let burst_key = format!("pbank:marble:burst60s:{sender_tb_id}");
+        let fanout_key = format!("pbank:marble:fanout1h:{sender_tb_id}");
+        let vol24h_key = format!("pbank:marble:vol24h:{sender_tb_id}");
+        let member = format!("{now_unix}:{recipient_tb_id}:{amount_afn}");
+
+        const MARBLE_LUA: &str = r#"
+local burst_key = KEYS[1]
+local fanout_key = KEYS[2]
+local vol24h_key = KEYS[3]
+local now_ts = tonumber(ARGV[1])
+local member = ARGV[2]
+local recipient = ARGV[3]
+local amount = tonumber(ARGV[4])
+
+redis.call('ZREMRANGEBYSCORE', burst_key, '-inf', now_ts - 60)
+redis.call('ZADD', burst_key, now_ts, member)
+redis.call('EXPIRE', burst_key, 120)
+local burst_count = redis.call('ZCARD', burst_key)
+
+redis.call('SADD', fanout_key, recipient)
+if redis.call('TTL', fanout_key) < 0 then
+  redis.call('EXPIRE', fanout_key, 3600)
+end
+local fanout_count = redis.call('SCARD', fanout_key)
+
+local vol24h = redis.call('INCRBY', vol24h_key, amount)
+if redis.call('TTL', vol24h_key) < 0 then
+  redis.call('EXPIRE', vol24h_key, 86400)
+end
+
+return {burst_count, fanout_count, vol24h}
+"#;
+        let script = Script::new(MARBLE_LUA);
+        let (burst_60s, fanout_1h, vol_24h): (u64, u64, u64) = script
+            .key(&burst_key)
+            .key(&fanout_key)
+            .key(&vol24h_key)
+            .arg(now_unix)
+            .arg(&member)
+            .arg(recipient_tb_id.to_string())
+            .arg(amount_afn)
+            .invoke_async(&mut conn)
+            .await?;
+        Ok((burst_60s, fanout_1h, vol_24h))
+    }
 }

@@ -48,6 +48,62 @@ class PBankApiClient {
   void setSessionToken(String? token) {
     _bearerToken = token;
   }
+
+  /// Layer 9: Fetches customer's multi-channel notification delivery inbox.
+  Future<List<Map<String, dynamic>>> fetchNotifications() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/v1/notifications');
+    final raw = resp.data?['notifications'];
+    if (raw is List) {
+      return raw.whereType<Map<String, dynamic>>().toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// Layer 9: Fetches customer's Chatwoot-style live support & dispute tickets.
+  Future<List<Map<String, dynamic>>> fetchSupportTickets() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/v1/support/tickets');
+    final raw = resp.data?['tickets'];
+    if (raw is List) {
+      return raw.whereType<Map<String, dynamic>>().toList();
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// Layer 9: Opens a new authenticated customer support or dispute ticket.
+  Future<Map<String, dynamic>> createSupportTicket({
+    required String category,
+    required String subject,
+    required String message,
+    String? linkedTransferId,
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/v1/support/tickets',
+      data: <String, Object?>{
+        'category': category,
+        'subject': subject,
+        'message': message,
+        if (linkedTransferId != null) 'linked_transfer_id': linkedTransferId,
+      },
+    );
+    return resp.data ?? const <String, dynamic>{};
+  }
+
+  /// Layer 7: Sends a binary ISO 8583 network echo request through the smart AfPay rail router.
+  Future<Map<String, dynamic>> sendIso8583Echo({
+    required String stan,
+    required String terminalId,
+    int? amountPuls,
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/v1/rails/iso8583/echo',
+      data: <String, Object?>{
+        'stan': stan,
+        'terminal_id': terminalId,
+        if (amountPuls != null) 'amount_puls': amountPuls,
+      },
+    );
+    return resp.data ?? const <String, dynamic>{};
+  }
 }
 
 class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
@@ -62,6 +118,12 @@ class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
   static const Uuid _uuid = Uuid();
   static final Random _rng = Random.secure();
 
+  String _mintTraceparent() {
+    final traceHex = _uuid.v7().replaceAll('-', '');
+    final spanHex = _uuid.v7().replaceAll('-', '').substring(16, 32);
+    return '00-$traceHex-$spanHex-01';
+  }
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final token = _tokenReader();
@@ -70,6 +132,7 @@ class _AuthIdempotencyAndRetryInterceptor extends Interceptor {
     }
     final tsSecs = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
     options.headers.putIfAbsent('X-PBank-Timestamp', () => tsSecs.toString());
+    options.headers.putIfAbsent('traceparent', _mintTraceparent);
 
     final method = options.method.toUpperCase();
     if (method == 'POST' || method == 'PUT' || method == 'PATCH') {

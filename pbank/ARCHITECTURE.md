@@ -1,88 +1,69 @@
-# PBank (پی‌بانک — بانک پیشگام) Production Architecture & Binary Security Handbook
-**Standard:** November 28, 2026 | **Jurisdiction:** Da Afghanistan Bank (DAB) & FinTRACA | **Currency:** `AFN` (`افغانی` / `Puls` minor units)
+# PBank (پی‌بانک — بانک پیشگام) 11-Layer Production Neobank Architecture Handbook
+**Standard:** December 11, 2026 | **Jurisdiction:** Da Afghanistan Bank (DAB) & FinTRACA | **Currency:** `AFN` (`افغانی` / `Puls` minor units)
 
 ---
 
-## 1. End-to-End Architectural Topology
+## 1. Complete 11-Layer Neobank System Architecture
+
+| Layer | Domain | PBank Self-Hosted Binary Implementation | Production File / Service |
+| :--- | :--- | :--- | :--- |
+| **1** | **Core Banking & Ledger** | TigerBeetle 0.16 (`u128` Puls, Double-Entry, Atomic 2PC 10s Undo) + PostgreSQL 17 (UUIDv7, FORCE RLS) | `backend/src/platform/tigerbeetle.rs`, `postgres.rs`, `modules/ledger/` |
+| **2** | **IAM & FAPI 2.0 Auth** | Hardware ECDSA P-256 Binding + **RFC 9449 FAPI 2.0 DPoP** (`ES256`, `jkt`, `ath`, `jti` anti-replay) + MFA-enforced Back-Office RBAC | `backend/src/platform/fapi_iam.rs`, `auth_middleware.rs` |
+| **3** | **KYC / KYB / AML** | 8-Gate On-Device Forensic Rust FFI + **Watchman / OpenSanctions** multi-script fuzzy/phonetic screener + **Ballerine** Case Management (Maker-Checker) | `native_core/src/forensics.rs`, `backend/src/platform/aml_watchman.rs` |
+| **4** | **Fraud & Rules Engine** | **GoRules / ZEN** Hot-Reloadable JSON Decision Tables + **Marble** sliding-window velocity/fan-out guard + **OPA** deny-by-default ABAC/RBAC | `backend/src/platform/rules_engine.rs`, `modules/ledger/afghan_compliance.rs` |
+| **5** | **Workflow & Durable Execution** | **Temporal / Restate-grade Durable Saga Orchestrator** (persisted step journal, crash lease recovery, guaranteed compensating ledger refunds) | `backend/src/platform/saga_orchestrator.rs`, `migrations/0006_*.sql` |
+| **6** | **Event Streaming & CDC** | **NATS JetStream** Transactional Outbox Relay (`Nats-Msg-Id` dedupe + DLQ) + PostgreSQL 17 Logical CDC (`PUBLICATION pbank_cdc_pub`) + Valkey 8 | `backend/src/platform/nats_outbox.rs`, `valkey.rs`, `migrations/0006_*.sql` |
+| **7** | **Payment & Card Rails** | **jPOS-grade Binary ISO 8583 Codec** (MTI + 64-bit binary bitmap + DE49 `971`) + **ISO 20022** (`pacs.008`/`camt.054` XML) + **Hyperswitch** Multi-Rail Circuit-Breaker Router | `backend/src/platform/payment_rails.rs`, `modules/cards/` |
+| **8** | **Security, KMS & App Shielding** | **OpenBao / Vault Transit KMS** (`vault:vN` AES-256-GCM envelope key rotation & `rewrap`) + **Coraza/CrowdSec** Edge WAF + **Native Rust RASP** + StrongBox/Secure Enclave | `backend/src/platform/kms_openbao.rs`, `device_crypto.rs`, `native_core/src/rasp.rs` |
+| **9** | **Notifications & Support** | **Novu-style Multi-Channel Orchestrator** (Push -> Afghan SMS -> Email -> In-App failover + dedupe) + **Chatwoot-style Live Support Desk** | `backend/src/platform/notifications_support.rs` |
+| **10** | **Observability, Audit & BI** | **OpenTelemetry W3C `traceparent`** distributed tracing + **Prometheus `/metrics`** + **ClickHouse OLAP** analytical ledger/FinTRACA LCTR materialized views + WORM hash-chained audit | `backend/src/platform/telemetry.rs`, `infra/clickhouse/init_olap.sql`, `infra/observability/otel-collector-config.yaml` |
+| **11** | **Back-Office & Admin Ops** | MFA + RBAC-protected `/v1/admin/*` API (KYC Maker-Checker approval, live Account Freeze/Unfreeze, hot-reload Decision Tables, Saga monitor, Rail Health, Support replies) | `backend/src/main.rs` (`/v1/admin/*`), `migrations/0006_*.sql` |
+
+---
+
+## 2. End-to-End Topology & Binary Money Transfer Sequence
 
 ```
-┌────────────────────────────────────────────────────────────────────────────┐
-│                   MOBILE CLIENT (Flutter 3.35+ / Dart 3.10+)               │
-│  Impeller 120Hz (Vulkan/Metal) • Strict FSD v2.1 (app->features->entities) │
-├───────────────────────────────────┬────────────────────────────────────────┤
-│  Android Native (Kotlin + NDK)    │  iOS Native (Swift + Security.fw)      │
-│  • Keystore StrongBox EC P-256    │  • Secure Enclave EC P-256 Biometric   │
-│  • Google Play Integrity API      │  • Apple App Attest (DCAppAttest)      │
-│  • FLAG_SECURE Dynamic Shield     │  • Hidden UITextField Screenshot Guard │
-│  • R8 Full Mode + arm64-v8a only  │  • PT_DENY_ATTACH + ATS SPKI Pinning   │
-├───────────────────────────────────┴────────────────────────────────────────┤
-│               Rust Native FFI Binary Core (`pbank_native_core`)            │
-│  • KYC Forensics: BT.709 Luma + 3x3 Laplacian + Sobel Edges + Glare + SHA2 │
-│  • RASP: /proc/self/maps, /proc/self/mounts, TracerPid, Frida TCP 27042    │
-│  • Crypto: HKDF SQLCipher 256-bit Key, HMAC-SHA256, AfPay Strong PIN       │
-└───────────────────────────────────┬────────────────────────────────────────┘
-                                    │ TLS 1.3 + SPKI Pinning + UUIDv7 Idempotency-Key
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│            CORE BANKING ENGINE (Rust 2024 + Axum 0.8 + Tokio)              │
-│  Clean Hexagonal Modular Monolith • Anti-Replay (±30s) • 9 Core Services   │
-├──────────────────────┬─────────────────────────┬───────────────────────────┤
-│   TigerBeetle 0.16   │     PostgreSQL 17+      │  Valkey 8 + NATS JetStream│
-│  • Double-Entry AFN  │  • RFC 9562 UUIDv7 PKs  │  • Atomic Lua Rate Limit  │
-│  • u128 Puls Ledger  │  • FORCE RLS (NOBYPASS) │  • Undo Transition Lock   │
-│  • Native 2PC 10s    │  • KMS PII Encryption   │  • Outbox Relay Worker    │
-│    PENDING -> POST   │  • FinTRACA STR Alerts  │  • Nats-Msg-Id Dedup + DLQ│
-│    or VOID_PENDING   │  • Monthly Partitioning │  • Live WebSocket Hub     │
-└──────────────────────┴─────────────────────────┴───────────────────────────┘
+Mobile App (Flutter 3.35+ Impeller 120Hz • FSD v2.1 • Rust FFI RASP/Forensics • StrongBox/Secure Enclave)
+  │  TLS 1.3 + SPKI Pinning + FAPI 2.0 DPoP (ES256) + W3C traceparent + UUIDv7 Idempotency-Key
+  ▼
+Edge WAF & Bot Guard (Coraza/CrowdSec pattern — SQLi/XSS/Path/Bot quarantine)
+  │
+  ▼
+PBank Core Banking API (Rust 2024 + Axum 0.8 + Tokio Modular Monolith)
+  ├──[1] IAM & FAPI 2.0: Verify Bearer + DPoP (ath/jkt/jti) + ECDSA P-256 hardware signature
+  ├──[2] Rules & Fraud:  Evaluate ZEN Decision Table (fee/cashback/limits) + Marble Velocity + OPA Policy
+  ├──[3] AML & Sanctions: Watchman multi-script screening + DAB 500k AFN LCTR / SIM-swap cooling-off
+  ├──[4] Durable Saga:   Start persisted Saga step journal (`Started -> LedgerDebitReserved`)
+  ├──[5] Core Ledger:    TigerBeetle 2PC `PENDING` (10s Universal Undo) -> `POST` or `VOID_PENDING`
+  │                       (On external rail failure: Saga auto-runs compensating ledger refund!)
+  ├──[6] Payment Rails:  Hyperswitch Multi-Rail Router selects healthiest rail (AfPay ISO 8583 binary /
+  │                       DAB RTGS ISO 20022 pacs.008 XML / Breshna / 5 Afghan MNOs) with auto-failover
+  ├──[7] Event CDC:      PostgreSQL 17 Outbox + Logical CDC -> NATS JetStream -> ClickHouse OLAP
+  └──[8] Notify & Trace: Novu failover (Push -> Afghan SMS -> In-App) + OTel W3C traceparent + Audit Chain
 ```
 
 ---
 
-## 2. Mobile Frontend: Flutter 3.35+ Impeller & FSD v2.1 Law
+## 3. Mobile Frontend: Flutter 3.35+ Impeller & FSD v2.1 Law
 
-### 2.1 Unidirectional Feature-Sliced Design (FSD v2.1)
+### 3.1 Unidirectional Feature-Sliced Design (FSD v2.1)
 Every Dart source file under `pbank/mobile/lib/` obeys the strict 4-layer hierarchy verified automatically by `test/architecture_fitness_test.dart` and `scripts/verify_monorepo.mjs`:
 1. `app/` (`theme/`, `router/`) — Composition root; may import `features/`, `entities/`, and `shared/`.
-2. `features/<slice>/` (`domain/`, `presentation/`) — Self-contained business slices (`onboarding`, `home`, `transfer`, `services`, `rewards`, `kyc`, `white_card`, `premium`, `profile`). **Zero cross-feature imports allowed.**
+2. `features/<slice>/` (`domain/`, `data/`, `presentation/`) — 10 symmetric Clean Architecture feature slices (`splash`, `onboarding`, `home`, `transfer`, `services`, `rewards`, `kyc`, `white_card`, `premium`, `profile`). **Zero cross-feature imports allowed.**
 3. `entities/` (`banking_models.dart`) — Pure domain value objects and entities; may import only `shared/`.
-4. `shared/` (`formatters/`, `security/`, `database/`, `network/`, `ui/`) — Foundation layer; imports zero higher layers.
+4. `shared/` (`algorithms/`, `formatters/`, `security/`, `database/`, `network/`, `ui/`) — Foundation layer; imports zero higher layers. Includes 2026 financial mathematics (Bloom Filter `@alias`, Verhoeff `D_5`, Benford + Chi-Square, MAD Z-Score + Shannon Entropy, Shamir `GF(256)` 2-of-3 Secret Sharing, and Cryptographic Receipt Seal + Merkle Statement Root).
 
-### 2.2 Impeller 120Hz & BiDi RTL Typography (`DESIGN.md` & `LANGUAGE.md`)
-- **Impeller Forced On**: `io.flutter.embedding.android.EnableImpeller=true` in `AndroidManifest.xml` and `FLTEnableImpeller=true` + `CADisableMinimumFrameDurationOnPhone=true` in `Info.plist`.
-- **Three Production Themes**: `Platinum Daylight` (`#F4F5F3` canvas, `#FFFFFF` sheet), `Obsidian Dark` (`#0B0D0C`), and `True AMOLED` (`#000000`) with **Two-Register Pistachio Accent** (`#A3E063` fill + `#0E2412` ink; `#215928` ink on light / `#A8E66B` on dark).
-- **100% Standard Afghan Dari (`fa_AF`)**: Official Solar Hijri months (`حمل، ثور، جوزا، سرطان، اسد، سنبله، میزان، عقرب، قوس، جدی، دلو، حوت`), Unicode LTR isolation (`\u2066...\u2069`) for `+93` MSISDNs, `AF` IBANs, and `9704` AfPay PANs, and zero Iranian terminology.
-
----
-
-## 3. Native Binary Security, Hardware Keystore & RASP
-
-### 3.1 Android Native Hardening (`MainActivity.kt`, `build.gradle.kts`, `proguard-rules.pro`)
-- **64-Bit ARMv8 Only**: `abiFilters += listOf("arm64-v8a")` with R8 Full Mode (`isMinifyEnabled = true`, `isShrinkResources = true`) and `android.util.Log` bytecode stripping.
-- **Hardware Keystore StrongBox**: EC P-256 (`secp256r1`) transaction signing key generated inside Android StrongBox HSM (`setIsStrongBoxBacked(true)`) with automatic TEE fallback.
-- **OS Network Stack Hardening**: `allowBackup="false"`, `usesCleartextTraffic="false"`, and `network_security_config.xml` enforcing TLS 1.3 SPKI SHA-256 pins and rejecting user-installed MitM CA certificates.
-- **Dynamic Screen Shield**: `SecureScreenGuard` toggles `WindowManager.LayoutParams.FLAG_SECURE` automatically on Onboarding OTP, KYC e-Tazkira capture, and White Card screens.
-
-### 3.2 iOS Native Hardening (`AppDelegate.swift`, `Info.plist`, `PrivacyInfo.xcprivacy`)
-- **Anti-Debugger**: `ptrace(PT_DENY_ATTACH, 0, 0, 0)` invoked via `dlsym` at application launch in release builds.
-- **Secure Enclave Biometric Key**: EC P-256 key generated with `kSecAttrTokenIDSecureEnclave` and `.biometryCurrentSet` (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
-- **Screenshot & App Switcher Shield**: Attaches the Flutter window layer to a hidden secure `UITextField` (`isSecureTextEntry = true`) during sensitive screens and overlays a `UIVisualEffectView` dark blur on `applicationWillResignActive`.
-
-### 3.3 Rust Native FFI Forensics & RASP (`pbank_native_core`)
-- **8-Gate On-Device KYC Forensics (`forensics.rs`)**:
-  1. Payload bomb guard (`<= 12 MiB`)
-  2. Resolution gate (`>= 800×500` for e-Tazkira/Passport, `>= 480×480` for Live Selfie)
-  3. Magic-byte header parser (JPEG `FF D8 FF`, PNG `89 50 4E 47`, WebP `RIFF..WEBP`)
-  4. Rec. BT.709 luminance (`Y = 0.2126R + 0.7152G + 0.0722B` in `[42.0, 228.0]`)
-  5. 3×3 Laplacian sharpness variance (`>= 85.0` via Welford's online algorithm)
-  6. Specular glare ratio (`<= 8.5%` pixels with `Y >= 248`)
-  7. Sobel L1 edge-coverage ratio (`>= 2.5%` strong gradient pixels)
-  8. SHA-256 cryptographic digest bound directly to the KMS upload ticket.
+### 3.2 Native Binary Security (Android 13–16 & iOS 17–26)
+- **Android**: 64-bit `arm64-v8a`, R8 Full Mode, StrongBox EC P-256, Play Integrity API, `FLAG_SECURE`, `allowBackup="false"`, `usesCleartextTraffic="false"`, SPKI TLS pinning (`network_security_config.xml`), Adaptive + Monochrome launcher icons.
+- **iOS**: `PT_DENY_ATTACH`, Secure Enclave `.biometryCurrentSet`, Apple App Attest (`DCAppAttest`), hidden secure `UITextField` screenshot shield, `PrivacyInfo.xcprivacy`.
+- **Rust Native FFI (`pbank_native_core`)**: 8-gate KYC image forensics (BT.709 Luma, 3x3 Laplacian, Sobel edges, glare, SHA-256) + RASP (`/proc/self/maps`, `/proc/self/mounts`, `TracerPid`, Frida port 27042) + HKDF SQLCipher 256-bit key derivation.
 
 ---
 
-## 4. Dual-Engine Financial Database & 10-Second Universal Undo
+## 4. Production Deployment & Self-Hosted Infrastructure (`pbank/infra/`)
 
-### 4.1 Atomic Two-Phase Transfer Lifecycle on TigerBeetle
-1. **Phase 1 (`PENDING`, `timeout_secs = 10`)**: When a pioneer taps **انتقال پول**, `TransferApplicationService::initiate_p2p_transfer` verifies the `UUIDv7` `Idempotency-Key` SHA-256 body hash, checks DAB Tier 1/2/3 limits and FinTRACA AML risk score, and creates a TigerBeetle `PENDING` transfer reserving `debits_pending` in minor units (`Puls`, `1 AFN = 100 Puls`).
-2. **Phase 2A (`POST_PENDING_TRANSFER`)**: If the 10-second Undo window elapses without cancellation, the pending reservation is atomically posted to `debits_posted` / `credits_posted`.
-3. **Phase 2B (`VOID_PENDING_TRANSFER`)**: If the user taps **لغو (Undo)** within 10 seconds, `ValkeyGuard::acquire_undo_transition_lock` acquires an exclusive `SET NX PX 12000` lock and executes `VOID_PENDING_TRANSFER` on TigerBeetle, restoring the sender's available balance with zero race condition and zero accounting drift.
+Run the complete 11-layer self-hosted stack locally or on bare-metal/Kubernetes via:
+- `pbank/infra/docker-compose.yml` — TigerBeetle 0.16, PostgreSQL 17 (`wal_level=logical`), Valkey 8, NATS JetStream 2.11, MinIO KMS Vault, **OpenBao 2.1**, **ClickHouse 24.12 OLAP**, **OpenTelemetry Collector**, and `pbank-api`.
+- `pbank/infra/k8s/` — Kubernetes Deployment, PodDisruptionBudget, and Ingress manifests.
+- `pbank/.env.example` — Complete list of required runtime secrets and endpoints (zero hardcoded production credentials).

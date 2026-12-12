@@ -1,0 +1,1181 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>پی‌بانک — کنسول عملیات و تطبیق بانکی</title>
+    <style>
+      @font-face {
+        font-family: 'Vazirmatn';
+        src: url('/admin/fonts/Vazirmatn-Regular.ttf') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Vazirmatn';
+        src: url('/admin/fonts/Vazirmatn-Medium.ttf') format('truetype');
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Vazirmatn';
+        src: url('/admin/fonts/Vazirmatn-SemiBold.ttf') format('truetype');
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'Vazirmatn';
+        src: url('/admin/fonts/Vazirmatn-Bold.ttf') format('truetype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'PlusJakartaSans';
+        src: url('/admin/fonts/PlusJakartaSans-Medium.ttf') format('truetype');
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'PlusJakartaSans';
+        src: url('/admin/fonts/PlusJakartaSans-Bold.ttf') format('truetype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'JetBrainsMono';
+        src: url('/admin/fonts/JetBrainsMono-Medium.ttf') format('truetype');
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root {
+        --bg-canvas: #f5f6f4;
+        --bg-surface: #ffffff;
+        --bg-subtle: #f9faf8;
+        --border-hairline: #e2e6df;
+        --border-strong: #cdd4c9;
+        --ink-primary: #111827;
+        --ink-secondary: #4b5563;
+        --ink-muted: #6b7280;
+        --brand-forest: #1b4d24;
+        --brand-forest-hover: #143b1b;
+        --brand-pistachio: #a3e063;
+        --brand-tint: #f1f7ed;
+        --status-ok: #15803d;
+        --status-warn: #b45309;
+        --status-danger: #b91c1c;
+        --status-danger-bg: #fef2f2;
+        --status-ok-bg: #f0fdf4;
+        --font-ui: 'Vazirmatn', 'PlusJakartaSans', system-ui, -apple-system, sans-serif;
+        --font-mono: 'JetBrainsMono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg-canvas);
+        color: var(--ink-primary);
+        font-family: var(--font-ui);
+        font-size: 14px;
+        line-height: 1.55;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .app-shell {
+        display: flex;
+        min-height: 100vh;
+      }
+
+      /* RTL Right Sidebar */
+      .sidebar {
+        width: 264px;
+        flex-shrink: 0;
+        background: var(--bg-surface);
+        border-left: 1px solid var(--border-hairline);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        position: sticky;
+        top: 0;
+        height: 100vh;
+      }
+
+      .sidebar-brand {
+        padding: 20px 20px 18px;
+        border-bottom: 1px solid var(--border-hairline);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: var(--brand-forest);
+        color: var(--brand-pistachio);
+        display: grid;
+        place-items: center;
+        font-family: 'PlusJakartaSans', sans-serif;
+        font-weight: 700;
+        font-size: 16px;
+        flex-shrink: 0;
+      }
+
+      .brand-title {
+        font-weight: 700;
+        font-size: 15px;
+        color: var(--ink-primary);
+        line-height: 1.25;
+      }
+
+      .brand-sub {
+        font-size: 12px;
+        color: var(--ink-muted);
+      }
+
+      .sidebar-nav {
+        padding: 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1;
+        overflow-y: auto;
+      }
+
+      .nav-item {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--ink-secondary);
+        font-family: var(--font-ui);
+        font-size: 13.5px;
+        font-weight: 500;
+        text-align: right;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+
+      .nav-item:hover {
+        background: var(--bg-subtle);
+        color: var(--ink-primary);
+      }
+
+      .nav-item.active {
+        background: var(--brand-tint);
+        color: var(--brand-forest);
+        font-weight: 600;
+      }
+
+      .nav-item svg {
+        width: 17px;
+        height: 17px;
+        flex-shrink: 0;
+      }
+
+      .sidebar-footer {
+        padding: 14px 16px 16px;
+        border-top: 1px solid var(--border-hairline);
+        background: var(--bg-subtle);
+      }
+
+      .field-label {
+        display: block;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--ink-muted);
+        margin-bottom: 6px;
+      }
+
+      .select-input,
+      .text-input,
+      .num-input {
+        width: 100%;
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        background: var(--bg-surface);
+        color: var(--ink-primary);
+        font-family: var(--font-ui);
+        font-size: 13px;
+        outline: none;
+      }
+
+      .select-input:focus,
+      .text-input:focus,
+      .num-input:focus {
+        border-color: var(--brand-forest);
+      }
+
+      .num-input,
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ltr-val {
+        direction: ltr;
+        unicode-bidi: isolate;
+        display: inline-block;
+      }
+
+      .tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .mfa-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--ink-secondary);
+      }
+
+      .mfa-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .mobile-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border-hairline);
+        width: 100%;
+        color: var(--brand-forest);
+        text-decoration: none;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+
+      .mobile-link:hover {
+        text-decoration: underline;
+      }
+
+      /* Main Workspace */
+      .main-area {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .topbar {
+        height: 60px;
+        background: var(--bg-surface);
+        border-bottom: 1px solid var(--border-hairline);
+        padding: 0 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        position: sticky;
+        top: 0;
+        z-index: 20;
+      }
+
+      .breadcrumbs {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13.5px;
+        color: var(--ink-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .breadcrumbs strong {
+        color: var(--ink-primary);
+        font-weight: 600;
+      }
+
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-shrink: 0;
+      }
+
+      .active-officer-meta {
+        font-size: 12.5px;
+        color: var(--ink-secondary);
+        white-space: nowrap;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-surface);
+        color: var(--ink-primary);
+        font-family: var(--font-ui);
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+
+      .btn:hover {
+        background: var(--bg-subtle);
+        border-color: var(--ink-muted);
+      }
+
+      .btn-primary {
+        background: var(--brand-forest);
+        border-color: var(--brand-forest);
+        color: #ffffff;
+      }
+
+      .btn-primary:hover {
+        background: var(--brand-forest-hover);
+        border-color: var(--brand-forest-hover);
+      }
+
+      .btn-danger {
+        border-color: #fecaca;
+        color: var(--status-danger);
+        background: var(--bg-surface);
+      }
+
+      .btn-danger:hover {
+        background: var(--status-danger-bg);
+        border-color: #f87171;
+      }
+
+      .btn-sm {
+        height: 30px;
+        padding: 0 10px;
+        font-size: 12px;
+      }
+
+      .workspace-body {
+        padding: 24px 28px 48px;
+        max-width: 1320px;
+        width: 100%;
+      }
+
+      .feedback-banner {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 16px;
+        margin-bottom: 18px;
+        border-radius: 6px;
+        border: 1px solid var(--border-hairline);
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .feedback-banner.visible {
+        display: flex;
+      }
+
+      .feedback-banner.ok {
+        background: var(--status-ok-bg);
+        border-color: #bbf7d0;
+        color: var(--status-ok);
+      }
+
+      .feedback-banner.error {
+        background: var(--status-danger-bg);
+        border-color: #fecaca;
+        color: var(--status-danger);
+      }
+
+      /* Single Unified Executive KPI Strip */
+      .kpi-strip {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-hairline);
+        border-radius: 8px;
+        margin-bottom: 22px;
+        overflow: hidden;
+      }
+
+      .kpi-cell {
+        padding: 16px 20px;
+        border-left: 1px solid var(--border-hairline);
+      }
+
+      .kpi-cell:last-child {
+        border-left: 0;
+      }
+
+      .kpi-label {
+        font-size: 12px;
+        color: var(--ink-muted);
+        margin-bottom: 6px;
+      }
+
+      .kpi-value {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--ink-primary);
+        line-height: 1.2;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .kpi-sub {
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--ink-secondary);
+      }
+
+      /* Flat Structural Panel */
+      .panel {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-hairline);
+        border-radius: 8px;
+        margin-bottom: 20px;
+        overflow: hidden;
+      }
+
+      .panel-header {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border-hairline);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .panel-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--ink-primary);
+      }
+
+      .panel-meta {
+        font-size: 12px;
+        color: var(--ink-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .panel-body {
+        padding: 18px 20px;
+      }
+
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        align-items: end;
+      }
+
+      .form-grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        align-items: end;
+      }
+
+      .split-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+
+      /* High-Density Financial Data Table */
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+
+      thead th {
+        background: var(--bg-subtle);
+        color: var(--ink-muted);
+        font-weight: 600;
+        font-size: 12px;
+        text-align: right;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--border-hairline);
+        white-space: nowrap;
+      }
+
+      tbody td {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border-hairline);
+        vertical-align: middle;
+        color: var(--ink-primary);
+      }
+
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      tbody tr:hover {
+        background: #fafbf9;
+      }
+
+      .status-text {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 600;
+        font-size: 12.5px;
+        white-space: nowrap;
+      }
+
+      .status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
+      .st-ok {
+        color: var(--status-ok);
+      }
+      .st-ok .status-dot {
+        background: var(--status-ok);
+      }
+
+      .st-warn {
+        color: var(--status-warn);
+      }
+      .st-warn .status-dot {
+        background: var(--status-warn);
+      }
+
+      .st-danger {
+        color: var(--status-danger);
+      }
+      .st-danger .status-dot {
+        background: var(--status-danger);
+      }
+
+      .muted {
+        color: var(--ink-muted);
+        font-size: 12px;
+      }
+
+      .actions-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+      }
+
+      .code-box {
+        margin-top: 12px;
+        padding: 12px 14px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border-hairline);
+        border-radius: 6px;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        line-height: 1.55;
+        color: var(--ink-primary);
+        direction: ltr;
+        text-align: left;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+
+      .result-strip {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border-hairline);
+        font-size: 13px;
+        color: var(--ink-secondary);
+      }
+
+      .step-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+        color: var(--ink-secondary);
+      }
+
+      .ticket-thread {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 12px 0;
+      }
+
+      .ticket-msg {
+        padding: 10px 14px;
+        border: 1px solid var(--border-hairline);
+        border-radius: 6px;
+        background: var(--bg-subtle);
+      }
+
+      .ticket-msg.staff {
+        background: var(--brand-tint);
+        border-color: #d6e9cb;
+      }
+
+      .view-section {
+        display: none;
+      }
+
+      .view-section.active {
+        display: block;
+      }
+
+      .inline-rule-input {
+        width: 82px;
+        height: 30px;
+        padding: 0 8px;
+        border: 1px solid var(--border-strong);
+        border-radius: 5px;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        text-align: left;
+        direction: ltr;
+      }
+
+      .inline-reason-input {
+        width: 190px;
+        height: 30px;
+        padding: 0 8px;
+        border: 1px solid var(--border-strong);
+        border-radius: 5px;
+        font-family: var(--font-ui);
+        font-size: 12.5px;
+      }
+
+      @media (max-width: 1100px) {
+        .kpi-strip,
+        .form-grid,
+        .split-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 820px) {
+        .app-shell {
+          flex-direction: column;
+        }
+        .sidebar {
+          width: 100%;
+          height: auto;
+          position: static;
+          border-left: 0;
+          border-bottom: 1px solid var(--border-hairline);
+        }
+        .kpi-strip,
+        .form-grid,
+        .form-grid-3,
+        .split-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div>
+          <div class="sidebar-brand">
+            <div class="brand-mark">P</div>
+            <div>
+              <div class="brand-title">پی‌بانک — کنسول عملیات</div>
+              <div class="brand-sub">مدیریت ۱۱ لایه بانکی و تطبیق DAB</div>
+            </div>
+          </div>
+
+          <nav class="sidebar-nav" id="sidebarNav" aria-label="بخش‌های کنسول عملیات">
+            <button type="button" class="nav-item active" data-view="kyc">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>پرونده‌های KYC و AML</span>
+            </button>
+            <button type="button" class="nav-item" data-view="accounts">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+              </svg>
+              <span>حساب‌ها و مسدودسازی</span>
+            </button>
+            <button type="button" class="nav-item" data-view="rules">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+              </svg>
+              <span>جدول قوانین زنده (ZEN)</span>
+            </button>
+            <button type="button" class="nav-item" data-view="sagas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <polyline points="23 4 23 10 17 10" />
+                <polyline points="1 20 1 14 7 14" />
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+              </svg>
+              <span>ارکستراتور Saga و بازیابی</span>
+            </button>
+            <button type="button" class="nav-item" data-view="rails">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <rect x="2" y="2" width="20" height="8" rx="2" />
+                <rect x="2" y="14" width="20" height="8" rx="2" />
+                <line x1="6" y1="6" x2="6.01" y2="6" />
+                <line x1="6" y1="18" x2="6.01" y2="18" />
+              </svg>
+              <span>ریل‌ها، ISO و کلیدهای KMS</span>
+            </button>
+            <button type="button" class="nav-item" data-view="support">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>میز پشتیبانی مشتریان</span>
+            </button>
+            <button type="button" class="nav-item" data-view="audit">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+              <span>گزارش ممیزی زنجیره‌ای</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-footer">
+          <label class="field-label" for="profileSelect">نقش اپراتور فعال (RBAC / Maker-Checker)</label>
+          <select id="profileSelect" class="select-input">
+            <option value="super_admin">یوسف معتمدی — مدیر ارشد بانک</option>
+            <option value="compliance_1">فرهاد ناصری — افسر اول تطبیق (Maker)</option>
+            <option value="compliance_2">مریم عظیمی — افسر دوم MLRO (Checker)</option>
+            <option value="ops_admin">احمد ضیا کریمی — مدیر عملیات</option>
+            <option value="support_agent">سارا رحیمی — کارشناس پشتیبانی</option>
+          </select>
+
+          <div class="mfa-row">
+            <label class="mfa-toggle">
+              <input type="checkbox" id="mfaToggle" checked />
+              <span>تأیید سخت‌افزاری MFA فعال</span>
+            </label>
+          </div>
+
+          <a class="mobile-link" href="/">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+            <span>بازگشت به اپلیکیشن موبایل پی‌بانک</span>
+          </a>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <header class="topbar">
+          <div class="breadcrumbs">
+            <span>پی‌بانک</span>
+            <span>/</span>
+            <strong id="activeBreadcrumb">پرونده‌های KYC و غربالگری AML</strong>
+          </div>
+          <div class="topbar-right">
+            <span class="active-officer-meta" id="activeOfficerMeta">در حال اتصال...</span>
+            <button type="button" class="btn btn-primary" id="refreshBtn">به‌روزرسانی داده‌ها</button>
+          </div>
+        </header>
+
+        <main class="workspace-body">
+          <div id="feedbackBanner" class="feedback-banner" role="status" aria-live="polite">
+            <span id="feedbackText"></span>
+            <button type="button" class="btn btn-sm" id="dismissFeedbackBtn">بستن</button>
+          </div>
+
+          <!-- Unified KPI Strip -->
+          <section class="kpi-strip" aria-label="خلاصه عملیاتی">
+            <div class="kpi-cell">
+              <div class="kpi-label">پرونده‌های احراز هویت (Ballerine)</div>
+              <div class="kpi-value" id="kpiKycCount">0</div>
+              <div class="kpi-sub" id="kpiMlroSub">ارجاع‌شده به MLRO: 0</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">حساب‌های دفترکل TigerBeetle</div>
+              <div class="kpi-value" id="kpiAccountsCount">0</div>
+              <div class="kpi-sub" id="kpiFrozenSub">حساب مسدود: 0</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">نسخه جدول قوانین ZEN و کلید KMS</div>
+              <div class="kpi-value" id="kpiVersionValue">v1</div>
+              <div class="kpi-sub" id="kpiKmsSub">کلید فعال OpenBao: v1</div>
+            </div>
+            <div class="kpi-cell">
+              <div class="kpi-label">زنجیره ممیزی SHA-256</div>
+              <div class="kpi-value" id="kpiAuditCount">0</div>
+              <div class="kpi-sub" id="kpiAuditIntegrity">در حال بررسی...</div>
+            </div>
+          </section>
+
+          <!-- View 1: KYC & AML -->
+          <section class="view-section active" id="view-kyc">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">غربالگری آنی تحریم و PEP (موتور Watchman — Jaro-Winkler و Soundex)</h2>
+                <span class="panel-meta">لیست‌های UN 1988 · OFAC SDN · FinTRACA</span>
+              </div>
+              <div class="panel-body">
+                <form id="watchmanForm" class="form-grid">
+                  <div>
+                    <label class="field-label" for="amlNameInput">نام کامل مشتری (دری یا لاتین)</label>
+                    <input
+                      id="amlNameInput"
+                      class="text-input"
+                      type="text"
+                      required
+                      placeholder="مثلاً: محمد ظاهر کریمی یا فریدون بارکزی"
+                    />
+                  </div>
+                  <div>
+                    <label class="field-label" for="amlDocInput">شماره تذکره الکترونیکی یا پاسپورت</label>
+                    <input
+                      id="amlDocInput"
+                      class="text-input mono"
+                      type="text"
+                      placeholder="1402-0411-88210"
+                    />
+                  </div>
+                  <div>
+                    <label class="field-label" for="amlTierSelect">سطح درخواستی KYC</label>
+                    <select id="amlTierSelect" class="select-input">
+                      <option value="1">سطح ۱ — پایه</option>
+                      <option value="2" selected>سطح ۲ — تذکره الکترونیکی</option>
+                      <option value="3">سطح ۳ — تجارتی و RTGS</option>
+                    </select>
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-primary" style="width: 100%">
+                      اجرای غربالگری و ثبت پرونده
+                    </button>
+                  </div>
+                </form>
+                <div id="watchmanResultBox" class="result-strip" style="display: none"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">صف بررسی پرونده‌های KYC و کنترل دوگانه (Maker-Checker)</h2>
+                <span class="panel-meta">پرونده‌های ارجاع‌شده به MLRO نیازمند تأیید دو افسر متفاوت هستند</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>مشتری و سند</th>
+                      <th>سطح</th>
+                      <th>امتیاز تحریم</th>
+                      <th>وضعیت فعلی</th>
+                      <th>تأیید Maker / Checker</th>
+                      <th>عملیات تصمیم‌گیری</th>
+                    </tr>
+                  </thead>
+                  <tbody id="kycTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 2: Accounts & Freeze -->
+          <section class="view-section" id="view-accounts">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">حساب‌های دفترکل و کنترل مسدودسازی آنی</h2>
+                <span class="panel-meta">ثبت دلیل رسمی الزامی است و مستقیماً در زنجیره ممیزی قید می‌شود</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>شناسه حساب</th>
+                      <th>دارنده حساب و نام کاربری</th>
+                      <th>IBAN افغانستان</th>
+                      <th>سطح و عضویت</th>
+                      <th>موجودی (افغانی)</th>
+                      <th>وضعیت</th>
+                      <th>دلیل و اقدام عملیاتی</th>
+                    </tr>
+                  </thead>
+                  <tbody id="accountsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 3: Live ZEN Decision Table -->
+          <section class="view-section" id="view-rules">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">جدول قوانین کارمزد و پاداش زنده (ZEN Engine)</h2>
+                <span class="panel-meta" id="rulesChecksumMeta">نسخه v1</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>شناسه قانون</th>
+                      <th>کانال</th>
+                      <th>محدوده مبلغ (افغانی)</th>
+                      <th>کارمزد ثابت</th>
+                      <th>کارمزد (bps)</th>
+                      <th>پاداش (bps)</th>
+                      <th>شرح قانون</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rulesTableBody"></tbody>
+                </table>
+              </div>
+              <div class="panel-body" style="border-top: 1px solid var(--border-hairline); display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                <input
+                  id="rulesPublishReason"
+                  class="text-input"
+                  style="max-width: 420px"
+                  type="text"
+                  value="به‌روزرسانی تعرفه‌های عملیاتی فصل جدید"
+                  placeholder="دلیل انتشار نسخه جدید قوانین"
+                />
+                <button type="button" class="btn btn-primary" id="publishRulesBtn">
+                  انتشار زنده نسخه جدید قوانین
+                </button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">شبیه‌ساز ارزیابی لحظه‌ای تعرفه و پاداش</h2>
+                <span class="panel-meta">بر اساس نسخه فعال جدول قوانین محاسبه می‌شود</span>
+              </div>
+              <div class="panel-body">
+                <form id="evalRuleForm" class="form-grid">
+                  <div>
+                    <label class="field-label" for="evalChannel">کانال پرداخت</label>
+                    <select id="evalChannel" class="select-input">
+                      <option value="p2p">انتقال داخلی P2P</option>
+                      <option value="breshna">بل برق برشنا</option>
+                      <option value="topup">کریدیت موبایل</option>
+                      <option value="rtgs">حواله بین‌بانکی RTGS</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label" for="evalTier">سطح KYC و عضویت</label>
+                    <select id="evalTier" class="select-input">
+                      <option value="2-true">سطح ۲ — عضویت ویژه (Premium)</option>
+                      <option value="2-false">سطح ۲ — عادی</option>
+                      <option value="1-false">سطح ۱ — عادی</option>
+                      <option value="3-false">سطح ۳ — تجارتی</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field-label" for="evalAmount">مبلغ تراکنش (افغانی)</label>
+                    <input id="evalAmount" class="num-input" type="number" min="1" value="100000" required />
+                  </div>
+                  <div>
+                    <button type="submit" class="btn btn-primary" style="width: 100%">
+                      محاسبه کارمزد و پاداش
+                    </button>
+                  </div>
+                </form>
+                <div id="evalResultBox" class="result-strip" style="display: none"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 4: Durable Sagas -->
+          <section class="view-section" id="view-sagas">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">تراکنش‌های پایدار Saga و بازگشت جبرانی خودکار</h2>
+                <span class="panel-meta">تضمین عدم مفقود شدن وجه هنگام قطعی ریل‌های بیرونی</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>شناسه و کلید یکتایی</th>
+                      <th>نوع و ریل</th>
+                      <th>مبلغ (افغانی)</th>
+                      <th>وضعیت Saga</th>
+                      <th>مراحل ثبت‌شده</th>
+                      <th>اقدام بازیابی</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sagasTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 5: Rails, ISO 8583, ISO 20022 & OpenBao KMS -->
+          <section class="view-section" id="view-rails">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">روتر هوشمند چندریلی و کلید قطع مدار (Circuit Breaker)</h2>
+                <span class="panel-meta">پس از ۳ خطای متوالی مدار باز شده و ترافیک به ریل پشتیبان منتقل می‌شود</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>شناسه ریل پرداخت</th>
+                      <th>گروه</th>
+                      <th>اولویت</th>
+                      <th>تأخیر EWMA</th>
+                      <th>خطاهای متوالی</th>
+                      <th>وضعیت مدار</th>
+                      <th>کنترل مدار</th>
+                    </tr>
+                  </thead>
+                  <tbody id="railsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="split-grid">
+              <div class="panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">فریم باینری ISO 8583 و XML استاندارد pacs.008</h2>
+                  <span class="panel-meta">AfPay TCP · DAB RTGS</span>
+                </div>
+                <div class="panel-body">
+                  <div class="form-grid-3" style="margin-bottom: 12px">
+                    <div>
+                      <label class="field-label" for="isoAmountInput">مبلغ (افغانی)</label>
+                      <input id="isoAmountInput" class="num-input" type="number" min="1" value="25000" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="isoCreditorName">نام ذی‌نفع حواله</label>
+                      <input id="isoCreditorName" class="text-input" type="text" value="شرکت برشنا کابل" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="isoCreditorBic">کد BIC بانک مقصد</label>
+                      <input id="isoCreditorBic" class="text-input mono" type="text" value="AIBAAFKAXXX" />
+                    </div>
+                  </div>
+                  <div class="actions-row">
+                    <button type="button" class="btn btn-primary" id="packIso8583Btn">
+                      بسته‌بندی باینری ISO 8583
+                    </button>
+                    <button type="button" class="btn" id="buildPacs008Btn">
+                      تولید XML حواله pacs.008
+                    </button>
+                  </div>
+                  <pre id="isoOutputBox" class="code-box">برای مشاهده خروجی فریم باینری یا XML استاندارد یکی از دکمه‌ها را بزنید.</pre>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <h2 class="panel-title">رمزگذاری پاکتی OpenBao Transit KMS (AES-256-GCM)</h2>
+                  <span class="panel-meta" id="kmsVersionBadge">نسخه فعال: v1</span>
+                </div>
+                <div class="panel-body">
+                  <div style="margin-bottom: 12px">
+                    <label class="field-label" for="kmsPlainInput">داده حساس مشتری (مثلاً شماره تذکره الکترونیکی)</label>
+                    <input
+                      id="kmsPlainInput"
+                      class="text-input mono"
+                      type="text"
+                      value="1401-0822-55910"
+                    />
+                  </div>
+                  <div class="actions-row">
+                    <button type="button" class="btn btn-primary" id="kmsEncryptBtn">رمزگذاری (Encrypt)</button>
+                    <button type="button" class="btn" id="kmsRotateBtn">چرخش کلید (Rotate)</button>
+                    <button type="button" class="btn" id="kmsRewrapBtn">بازرمزگذاری (Rewrap)</button>
+                  </div>
+                  <pre id="kmsOutputBox" class="code-box">ابتدا داده را رمزگذاری کنید، سپس کلید را چرخش داده و بازرمزگذاری بدون توقف را آزمایش نمایید.</pre>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- View 6: Support Desk -->
+          <section class="view-section" id="view-support">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">میز پشتیبانی و مدیریت تکت مشتریان</h2>
+                <span class="panel-meta">پاسخ کارشناسان در زنجیره ممیزی ثبت و در اپ موبایل مشتری نمایش داده می‌شود</span>
+              </div>
+              <div class="panel-body" id="ticketsContainer"></div>
+            </div>
+          </section>
+
+          <!-- View 7: Audit Chain -->
+          <section class="view-section" id="view-audit">
+            <div class="panel">
+              <div class="panel-header">
+                <h2 class="panel-title">زنجیره ممیزی غیرقابل‌تغییر (SHA-256 Hash Chain)</h2>
+                <span class="panel-meta" id="auditChainBanner">وضعیت یکپارچگی: در حال بررسی</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>زمان ثبت</th>
+                      <th>عملیات</th>
+                      <th>اپراتور و نقش</th>
+                      <th>منبع هدف</th>
+                      <th>توضیح / دلیل</th>
+                      <th>هش رکورد (SHA-256)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="auditTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <script src="/admin/app.js" defer></script>
+  </body>
+</html>

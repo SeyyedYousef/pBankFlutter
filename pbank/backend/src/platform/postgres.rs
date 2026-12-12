@@ -342,4 +342,296 @@ impl PostgresStore {
             .await?;
         Ok(())
     }
+
+    // -------------------------------------------------------------------------
+    // Layer 3–11 Persistent PostgreSQL 17 Repositories (Migration 0006)
+    // -------------------------------------------------------------------------
+
+    /// Persists or updates a Ballerine KYC/AML review case with Maker-Checker metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_kyc_review_case(
+        &self,
+        case_id: Uuid,
+        user_id: Uuid,
+        customer_name_enc: &str,
+        document_ref_masked: &str,
+        requested_tier: i16,
+        sanctions_score: f64,
+        status: &str,
+        maker_admin_id: Option<Uuid>,
+        checker_admin_id: Option<Uuid>,
+        sla_due_at: DateTime<Utc>,
+        history_json: &serde_json::Value,
+    ) -> Result<(), PostgresStoreError> {
+        sqlx::query(
+            r#"
+            INSERT INTO kyc_review_cases
+                (case_id, user_id, customer_name_enc, document_ref_masked, requested_tier,
+                 sanctions_score, status, maker_admin_id, checker_admin_id, sla_due_at, history_json)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (case_id) DO UPDATE SET
+                status = EXCLUDED.status,
+                maker_admin_id = EXCLUDED.maker_admin_id,
+                checker_admin_id = EXCLUDED.checker_admin_id,
+                history_json = EXCLUDED.history_json,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(case_id)
+        .bind(user_id)
+        .bind(customer_name_enc)
+        .bind(document_ref_masked)
+        .bind(requested_tier)
+        .bind(sanctions_score)
+        .bind(status)
+        .bind(maker_admin_id)
+        .bind(checker_admin_id)
+        .bind(sla_due_at)
+        .bind(history_json)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Saves a hot-reloaded GoRules/ZEN Decision Table version atomically with SHA-256 checksum.
+    pub async fn save_decision_table_version(
+        &self,
+        version: i64,
+        updated_by: &str,
+        rules_json: &serde_json::Value,
+    ) -> Result<String, PostgresStoreError> {
+        let canonical = serde_json::to_vec(rules_json).unwrap_or_default();
+        let checksum = Self::hash_request_payload(&canonical);
+        sqlx::query(
+            r#"
+            INSERT INTO decision_table_versions (version, updated_by, rules_json, checksum_sha256)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (version) DO NOTHING
+            "#,
+        )
+        .bind(version)
+        .bind(updated_by)
+        .bind(rules_json)
+        .bind(&checksum)
+        .execute(&self.pool)
+        .await?;
+        Ok(checksum)
+    }
+
+    /// Loads the latest persisted GoRules/ZEN Decision Table on server boot.
+    pub async fn load_latest_decision_table(
+        &self,
+    ) -> Result<Option<(i64, String, serde_json::Value)>, PostgresStoreError> {
+        let row: Option<(i64, String, serde_json::Value)> = sqlx::query_as(
+            r#"
+            SELECT version, updated_by, rules_json
+            FROM decision_table_versions
+            ORDER BY version DESC
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// Persists a Durable Saga workflow state & step journal for crash recovery across restarts.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_durable_saga(
+        &self,
+        saga_id: Uuid,
+        kind: &str,
+        idempotency_key: &str,
+        owner_tb_account_id: u128,
+        amount_afn: i64,
+        rail_name: &str,
+        state: &str,
+        ledger_transfer_id: Option<Uuid>,
+        compensation_transfer_id: Option<Uuid>,
+        lease_expires_at: DateTime<Utc>,
+        steps_json: &serde_json::Value,
+    ) -> Result<(), PostgresStoreError> {
+        sqlx::query(
+            r#"
+            INSERT INTO durable_sagas
+                (saga_id, kind, idempotency_key, owner_tb_account_id, amount_afn, rail_name,
+                 state, ledger_transfer_id, compensation_transfer_id, lease_expires_at, steps_json)
+            VALUES ($1, $2, $3, $4::NUMERIC, $5, $6, $7, $8, $9, $10, $11)
+            ON CONFLICT (saga_id) DO UPDATE SET
+                state = EXCLUDED.state,
+                ledger_transfer_id = EXCLUDED.ledger_transfer_id,
+                compensation_transfer_id = EXCLUDED.compensation_transfer_id,
+                lease_expires_at = EXCLUDED.lease_expires_at,
+                steps_json = EXCLUDED.steps_json,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(saga_id)
+        .bind(kind)
+        .bind(idempotency_key)
+        .bind(owner_tb_account_id.to_string())
+        .bind(amount_afn)
+        .bind(rail_name)
+        .bind(state)
+        .bind(ledger_transfer_id)
+        .bind(compensation_transfer_id)
+        .bind(lease_expires_at)
+        .bind(steps_json)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Loads orphaned in-flight sagas whose lease expired prior to process recovery.
+    pub async fn load_expired_in_flight_sagas(
+        &self,
+    ) -> Result<Vec<(Uuid, String, i64, String)>, PostgresStoreError> {
+        let rows: Vec<(Uuid, String, i64, String)> = sqlx::query_as(
+            r#"
+            SELECT saga_id, kind, amount_afn, state
+            FROM durable_sagas
+            WHERE state IN ('started', 'ledger_debit_reserved', 'external_rail_dispatched', 'compensating')
+              AND lease_expires_at <= NOW()
+            ORDER BY lease_expires_at ASC
+            LIMIT 100
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Persists a multi-channel notification delivery record idempotently.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_notification_delivery(
+        &self,
+        notification_id: Uuid,
+        dedupe_key: &str,
+        user_id: Uuid,
+        template: &str,
+        priority: &str,
+        delivered_channel: &str,
+        attempted_channels: &serde_json::Value,
+        title_dari: &str,
+        body_dari: &str,
+    ) -> Result<(), PostgresStoreError> {
+        sqlx::query(
+            r#"
+            INSERT INTO notification_deliveries
+                (notification_id, dedupe_key, user_id, template, priority,
+                 delivered_channel, attempted_channels, title_dari, body_dari)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ON CONFLICT (dedupe_key) DO NOTHING
+            "#,
+        )
+        .bind(notification_id)
+        .bind(dedupe_key)
+        .bind(user_id)
+        .bind(template)
+        .bind(priority)
+        .bind(delivered_channel)
+        .bind(attempted_channels)
+        .bind(title_dari)
+        .bind(body_dari)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Persists or updates a Chatwoot-style customer support & dispute ticket.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_support_ticket(
+        &self,
+        ticket_id: Uuid,
+        user_id: Uuid,
+        tb_account_id: u128,
+        category: &str,
+        subject: &str,
+        linked_transfer_id: Option<Uuid>,
+        status: &str,
+        messages_json: &serde_json::Value,
+    ) -> Result<(), PostgresStoreError> {
+        sqlx::query(
+            r#"
+            INSERT INTO support_tickets
+                (ticket_id, user_id, tb_account_id, category, subject,
+                 linked_transfer_id, status, messages_json)
+            VALUES ($1, $2, $3::NUMERIC, $4, $5, $6, $7, $8)
+            ON CONFLICT (ticket_id) DO UPDATE SET
+                status = EXCLUDED.status,
+                messages_json = EXCLUDED.messages_json,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(ticket_id)
+        .bind(user_id)
+        .bind(tb_account_id.to_string())
+        .bind(category)
+        .bind(subject)
+        .bind(linked_transfer_id)
+        .bind(status)
+        .bind(messages_json)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Appends a tamper-evident SHA-256 hash-chained Back-Office administrative audit record.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn append_admin_backoffice_audit(
+        &self,
+        admin_id: Uuid,
+        admin_email: &str,
+        admin_role: &str,
+        action: &str,
+        target_resource: &str,
+        reason: &str,
+        payload_bytes: &[u8],
+        trace_id: Option<&str>,
+    ) -> Result<String, PostgresStoreError> {
+        let mut tx = self.pool.begin().await?;
+        let prev_hash: String = sqlx::query_scalar(
+            r#"
+            SELECT entry_hash
+            FROM admin_backoffice_audit_log
+            ORDER BY created_at DESC, audit_id DESC
+            LIMIT 1
+            "#,
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or_else(|| "0".repeat(64));
+
+        let audit_id = Uuid::now_v7();
+        let payload_sha256 = Self::hash_request_payload(payload_bytes);
+        let chain_material = format!(
+            "{prev_hash}|{audit_id}|{admin_id}|{admin_role}|{action}|{target_resource}|{payload_sha256}"
+        );
+        let entry_hash = Self::hash_request_payload(chain_material.as_bytes());
+
+        sqlx::query(
+            r#"
+            INSERT INTO admin_backoffice_audit_log
+                (audit_id, admin_id, admin_email, admin_role, action, target_resource,
+                 reason, payload_sha256, prev_audit_hash, entry_hash, trace_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            "#,
+        )
+        .bind(audit_id)
+        .bind(admin_id)
+        .bind(admin_email)
+        .bind(admin_role)
+        .bind(action)
+        .bind(target_resource)
+        .bind(reason)
+        .bind(&payload_sha256)
+        .bind(&prev_hash)
+        .bind(&entry_hash)
+        .bind(trace_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(entry_hash)
+    }
 }

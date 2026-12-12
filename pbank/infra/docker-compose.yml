@@ -1,4 +1,5 @@
 services:
+  # Layer 1: High-Throughput Double-Entry Financial Ledger
   tigerbeetle:
     image: ghcr.io/tigerbeetle/tigerbeetle:0.16.34
     container_name: pbank-tigerbeetle
@@ -11,9 +12,11 @@ services:
       - tigerbeetle_data:/data
     restart: unless-stopped
 
+  # Layer 1 & 6: PostgreSQL 17 Core Relational Store + Logical Replication CDC
   postgres:
     image: postgres:17-alpine
     container_name: pbank-postgres17
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=8", "-c", "max_wal_senders=8"]
     environment:
       POSTGRES_DB: pbank_core
       POSTGRES_USER: pbank_admin
@@ -30,6 +33,7 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Layer 4 & 6: Valkey 8 Atomic Locks & Velocity Sliding Windows
   valkey:
     image: valkey/valkey:8.1-alpine
     container_name: pbank-valkey8
@@ -40,6 +44,7 @@ services:
       - valkey_data:/data
     restart: unless-stopped
 
+  # Layer 6: NATS JetStream Durable Event Bus & Dead-Letter Queue
   nats:
     image: nats:2.11-alpine
     container_name: pbank-nats-jetstream
@@ -51,6 +56,7 @@ services:
       - nats_data:/data
     restart: unless-stopped
 
+  # Layer 3: MinIO Encrypted KYC Forensic Document Vault
   minio:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
     container_name: pbank-kyc-vault
@@ -65,6 +71,49 @@ services:
       - minio_data:/data
     restart: unless-stopped
 
+  # Layer 8: OpenBao Self-Hosted KMS & Secrets Transit Engine
+  openbao:
+    image: ghcr.io/openbao/openbao:2.1.0
+    container_name: pbank-openbao-kms
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${PBANK_OPENBAO_ROOT_TOKEN:?PBANK_OPENBAO_ROOT_TOKEN is required}
+    ports:
+      - "8200:8200"
+    volumes:
+      - openbao_data:/openbao/data
+    restart: unless-stopped
+
+  # Layer 10: ClickHouse OLAP Analytical Ledger, Audit Trail & FinTRACA BI
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.12-alpine
+    container_name: pbank-clickhouse-olap
+    environment:
+      CLICKHOUSE_DB: pbank_olap
+      CLICKHOUSE_USER: ${PBANK_CLICKHOUSE_USER:?PBANK_CLICKHOUSE_USER is required}
+      CLICKHOUSE_PASSWORD: ${PBANK_CLICKHOUSE_PASSWORD:?PBANK_CLICKHOUSE_PASSWORD is required}
+    ports:
+      - "8123:8123"
+      - "9009:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/init_olap.sql:/docker-entrypoint-initdb.d/init_olap.sql:ro
+    restart: unless-stopped
+
+  # Layer 10: OpenTelemetry Collector (W3C Trace Context + OTLP Metrics/Traces)
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.118.0
+    container_name: pbank-otel-collector
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8889:8889"
+    volumes:
+      - ./observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    restart: unless-stopped
+
+  # Core Banking API Engine (Layers 1–11 Unified Modular Monolith)
   pbank-api:
     build:
       context: ../backend
@@ -77,6 +126,11 @@ services:
       DATABASE_MIGRATION_URL: "postgres://pbank_admin:${PBANK_DB_PASSWORD}@postgres:5432/pbank_core"
       VALKEY_URL: "redis://:${PBANK_VALKEY_PASSWORD}@valkey:6379"
       NATS_URL: "nats://nats:4222"
+      PBANK_OPENBAO_ADDR: "http://openbao:8200"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector:4318"
+      PBANK_SESSION_HMAC_SECRET: "${PBANK_SESSION_HMAC_SECRET:?PBANK_SESSION_HMAC_SECRET is required}"
+      PBANK_ADMIN_API_SECRET: "${PBANK_ADMIN_API_SECRET:?PBANK_ADMIN_API_SECRET is required}"
+      PBANK_OPENBAO_TRANSIT_SEED: "${PBANK_OPENBAO_TRANSIT_SEED:?PBANK_OPENBAO_TRANSIT_SEED is required}"
     ports:
       - "8080:8080"
     depends_on:
@@ -88,6 +142,12 @@ services:
         condition: service_started
       nats:
         condition: service_started
+      openbao:
+        condition: service_started
+      clickhouse:
+        condition: service_started
+      otel-collector:
+        condition: service_started
     restart: unless-stopped
 
 volumes:
@@ -96,3 +156,5 @@ volumes:
   valkey_data:
   nats_data:
   minio_data:
+  openbao_data:
+  clickhouse_data:

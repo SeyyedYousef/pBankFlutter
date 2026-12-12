@@ -21,8 +21,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -62,6 +63,7 @@ use crate::modules::utilities::application::UtilitiesApplicationService;
 use crate::modules::utilities::domain::{
     detect_afghan_carrier, quote_breshna_payment, quote_mobile_topup,
 };
+use crate::platform::aml_watchman::{KycCaseManager, KycCaseStatus, WatchmanScreener};
 use crate::platform::auth_middleware::{
     AttestationNonceRegistry, SessionTokenClaims, SessionTokenSigner, verify_anti_replay_timestamp,
 };
@@ -69,10 +71,26 @@ use crate::platform::device_crypto::{
     build_canonical_transfer_signing_message, open_pii_envelope, seal_pii_envelope,
     verify_der_ecdsa_p256_envelope,
 };
+use crate::platform::fapi_iam::{AdminAuthorizer, FapiDpopVerifier, PBankRole};
+use crate::platform::kms_openbao::{OpenBaoTransitKms, WafBotGuard};
 use crate::platform::minio_storage::KycObjectVault;
 use crate::platform::nats_outbox::OutboxRelayWorker;
+use crate::platform::network_connectors::{ClickHouseLedgerEventRow, NetworkConnectors};
+use crate::platform::notifications_support::{
+    NotificationOrchestrator, NotificationPriority, NotificationTemplate, SupportDeskStore,
+    TicketCategory, TicketStatus,
+};
+use crate::platform::payment_rails::{
+    ISO4217_AFN_NUMERIC, Iso8583Message, MultiRailRouter, Pacs008TransferInstruction, RailGroup,
+    build_iso20022_pacs008_xml,
+};
 use crate::platform::postgres::PostgresStore;
-use crate::platform::telemetry::PBankMetricsRegistry;
+use crate::platform::rules_engine::{
+    DecisionTableRule, MarbleVelocityEngine, OpaPolicyInput, PaymentChannel, RuleEvalContext,
+    ZenDecisionEngine, evaluate_opa_policy,
+};
+use crate::platform::saga_orchestrator::{DurableSagaOrchestrator, SagaKind};
+use crate::platform::telemetry::{PBankMetricsRegistry, W3cTraceContext};
 use crate::platform::tigerbeetle::{
     ACCOUNT_BRESHNA_CLEARING, ACCOUNT_PREMIUM_REVENUE, ACCOUNT_REWARDS_SEASON1_POOL,
     ACCOUNT_SETTLEMENT_POOL, ACCOUNT_TELECOM_CLEARING, TigerBeetleCluster, TransferCode,
@@ -91,6 +109,8 @@ struct ServerUserProfile {
     msisdn_e164: String,
     kyc_tier: DabKycTier,
     is_premium: bool,
+    #[serde(default)]
+    is_frozen: bool,
     spent_today_afn: u64,
     spent_month_afn: u64,
     public_key_spki_der: Option<Vec<u8>>,
@@ -148,6 +168,21 @@ struct AppState {
     account_locks: Arc<RwLock<HashMap<u128, Arc<tokio::sync::Mutex<()>>>>>,
     /// Progressive exponential backoff defending against dark-web OTP & BIN enumeration bots.
     credential_lockout: Arc<RwLock<ProgressiveLockoutGuard>>,
+    /// Layer 2–11 Production Neobank Engines
+    admin_auth: AdminAuthorizer,
+    fapi_dpop: FapiDpopVerifier,
+    watchman: WatchmanScreener,
+    kyc_cases: KycCaseManager,
+    zen_rules: ZenDecisionEngine,
+    marble_velocity: MarbleVelocityEngine,
+    sagas: DurableSagaOrchestrator,
+    rail_router: MultiRailRouter,
+    openbao_kms: OpenBaoTransitKms,
+    waf_guard: WafBotGuard,
+    notifications: NotificationOrchestrator,
+    support_desk: SupportDeskStore,
+    connectors: NetworkConnectors,
+    admin_audit_trail: Arc<RwLock<Vec<serde_json::Value>>>,
     realtime_tx: broadcast::Sender<TenantRealtimeEnvelope>,
 }
 
@@ -271,6 +306,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             msisdn_e164: "+93799123456".to_string(),
             kyc_tier: DabKycTier::Tier2Verified,
             is_premium: true,
+            is_frozen: false,
             spent_today_afn: 0,
             spent_month_afn: 1_450,
             public_key_spki_der: None,
@@ -323,6 +359,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => b"pbank-otp-hmac-secret-256-kabul-v1".to_vec(),
     };
 
+    let zen_rules = ZenDecisionEngine::with_afghan_defaults();
+    if let Some(pg_store) = &pg {
+        if let Ok(Some((ver, updated_by, rules_json))) = pg_store.load_latest_decision_table().await {
+            if let Ok(parsed_rules) = serde_json::from_value::<Vec<DecisionTableRule>>(rules_json) {
+                let _ = zen_rules.hot_reload_rules(parsed_rules, updated_by).await;
+                tracing::info!(version = ver, "Hydrated GoRules/ZEN decision table from PostgreSQL 17");
+            }
+        }
+        if let Ok(stale_sagas) = pg_store.load_expired_in_flight_sagas().await {
+            if !stale_sagas.is_empty() {
+                tracing::warn!(
+                    count = stale_sagas.len(),
+                    "Detected expired in-flight durable sagas in PostgreSQL requiring recovery"
+                );
+            }
+        }
+    }
+    if let Some(first_tb) = std::env::var("TIGERBEETLE_ADDRESSES")
+        .ok()
+        .and_then(|s| s.split(',').next().map(str::trim).map(String::from))
+    {
+        let reachable = NetworkConnectors::probe_tigerbeetle_tcp(&first_tb).await;
+        tracing::info!(address = %first_tb, tcp_reachable = reachable, "TigerBeetle cluster TCP probe complete");
+    }
+
     let (realtime_tx, _) = broadcast::channel::<TenantRealtimeEnvelope>(2048);
     let state = AppState {
         auth_app: Arc::new(AuthApplicationService::new(otp_secret)),
@@ -347,6 +408,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         bound_card_pan_hashes: Arc::new(RwLock::new(HashSet::new())),
         account_locks: Arc::new(RwLock::new(HashMap::new())),
         credential_lockout: Arc::new(RwLock::new(ProgressiveLockoutGuard::new())),
+        admin_auth: AdminAuthorizer::from_env(),
+        fapi_dpop: FapiDpopVerifier::new(),
+        watchman: WatchmanScreener::with_baseline_registry(),
+        kyc_cases: KycCaseManager::new(),
+        zen_rules,
+        marble_velocity: MarbleVelocityEngine::new(),
+        sagas: DurableSagaOrchestrator::new(),
+        rail_router: MultiRailRouter::with_afghan_rails(),
+        openbao_kms: OpenBaoTransitKms::from_env(),
+        waf_guard: WafBotGuard::new(),
+        notifications: NotificationOrchestrator::new(),
+        support_desk: SupportDeskStore::new(),
+        connectors: NetworkConnectors::from_env(),
+        admin_audit_trail: Arc::new(RwLock::new(Vec::new())),
         realtime_tx,
     };
 
@@ -354,11 +429,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/healthz", get(healthz))
         .route("/metrics", get(metrics_handler))
         .route("/v1/security/self-test", post(security_self_test))
-        // 1. Auth & Hardware Attestation
+        // 1. Auth & Hardware Attestation (Layer 2)
         .route("/v1/auth/attestation/nonce", post(issue_attestation_nonce))
         .route("/v1/auth/otp/request", post(request_sms_otp))
         .route("/v1/auth/otp/verify", post(verify_sms_otp_and_bind))
-        // 2. Wallet Balance, Daily Reconciliation & Official Signed Statement
+        // 2. Wallet Balance, Daily Reconciliation & Official Signed Statement (Layer 1)
         .route("/v1/wallet/{tb_account_id}", get(get_wallet_balance))
         .route(
             "/v1/wallet/{tb_account_id}/reconcile",
@@ -368,7 +443,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/wallet/{tb_account_id}/statement",
             get(export_wallet_statement),
         )
-        // 3. P2P Transfers & 10-Second Universal Undo
+        // 3. P2P Transfers & 10-Second Universal Undo (Layer 1 + Layer 4 + Layer 5)
         .route("/v1/transfers", post(initiate_transfer))
         .route("/v1/transfers/{id}/undo", post(undo_transfer))
         // 4. Afghanistan Utilities (5 Telecoms + DABS Breshna)
@@ -376,11 +451,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/utilities/topup/execute", post(execute_topup))
         .route("/v1/utilities/breshna/quote", post(breshna_quote))
         .route("/v1/utilities/breshna/execute", post(execute_breshna))
-        // 5. 8-Stage Forensic KYC
+        // 5. 8-Stage Forensic KYC (Layer 3)
         .route("/v1/kyc/sessions", post(start_kyc_session))
         .route("/v1/kyc/sessions/{id}/evidence", post(attach_kyc_evidence))
         .route("/v1/kyc/sessions/{id}/submit", post(submit_kyc_session))
-        // 6. AfPay 9704 White Card
+        // 6. AfPay 9704 White Card (Layer 7)
         .route("/v1/cards/white/link", post(link_white_card))
         .route("/v1/cards/white/{id}/freeze", post(freeze_white_card))
         // 7. Rewards 1-Tap Instant Claim Vault
@@ -390,6 +465,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/premium/activate", post(activate_premium_plan))
         // 9. Tenant-Isolated Real-Time WebSocket Hub
         .route("/v1/realtime/ws", get(realtime_ws_handler))
+        // 10. Payment Rails: Binary ISO 8583 & ISO 20022 pacs.008 (Layer 7)
+        .route("/v1/rails/iso8583/echo", post(rails_iso8583_echo))
+        .route("/v1/rails/iso20022/pacs008", post(rails_build_pacs008))
+        // 11. Notifications & Live Support Desk (Layer 9)
+        .route("/v1/notifications", get(list_user_notifications))
+        .route(
+            "/v1/support/tickets",
+            get(list_support_tickets).post(create_support_ticket),
+        )
+        // 12. Back-Office Admin Operations with Strict MFA + RBAC + Maker-Checker (Layer 11)
+        .route("/v1/admin/kyc/cases", get(admin_list_kyc_cases))
+        .route(
+            "/v1/admin/kyc/cases/{id}/decision",
+            post(admin_decide_kyc_case),
+        )
+        .route("/v1/admin/aml/screen", post(admin_watchman_screen))
+        .route(
+            "/v1/admin/accounts/{tb_account_id}/freeze",
+            post(admin_freeze_account),
+        )
+        .route(
+            "/v1/admin/rules/decision-table",
+            get(admin_get_decision_table).post(admin_update_decision_table),
+        )
+        .route("/v1/admin/sagas", get(admin_list_sagas))
+        .route("/v1/admin/rails/health", get(admin_rails_health))
+        .route(
+            "/v1/admin/support/tickets/{id}/reply",
+            post(admin_reply_support_ticket),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            waf_and_otel_middleware,
+        ))
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::new(Duration::from_secs(15)))
         .layer(RequestBodyLimitLayer::new(2 * 1024 * 1024))
@@ -838,6 +947,7 @@ async fn verify_sms_otp_and_bind(
                 msisdn_e164: normalized_phone.clone(),
                 kyc_tier: DabKycTier::Tier1Basic,
                 is_premium: false,
+                is_frozen: false,
                 spent_today_afn: 0,
                 spent_month_afn: 0,
                 public_key_spki_der: spki_der.clone(),
@@ -1150,6 +1260,17 @@ async fn initiate_transfer(
             )
         })?;
 
+    if sender_profile.is_frozen {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "ACCOUNT_FROZEN_BY_COMPLIANCE",
+                message_dari: "این حساب به دلیل بررسی امنیتی یا تطبیق مقررات موقتاً مسدود شده است"
+                    .into(),
+            }),
+        ));
+    }
+
     if req.recipient_tb_account_id == claims.tb_account_id {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -1213,6 +1334,112 @@ async fn initiate_transfer(
     } else {
         false
     };
+
+    // Layer 2: If client supplies RFC 9449 FAPI 2.0 DPoP header, cryptographically verify proof-of-possession
+    if let Some(dpop_raw) = headers.get("DPoP").and_then(|v| v.to_str().ok()) {
+        let access_tok = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")));
+        let verified_dpop = state
+            .fapi_dpop
+            .verify_proof(
+                dpop_raw,
+                "POST",
+                "/v1/transfers",
+                access_tok,
+                None,
+                Utc::now().timestamp(),
+            )
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(ApiErrorBody {
+                        code: "FAPI2_DPOP_INVALID",
+                        message_dari: e.to_string(),
+                    }),
+                )
+            })?;
+        if let Some(valkey) = &state.valkey {
+            if let Ok(false) = valkey.claim_dpop_jti_once(&verified_dpop.jti, 180).await {
+                return Err((
+                    StatusCode::UNAUTHORIZED,
+                    Json(ApiErrorBody {
+                        code: "FAPI2_DPOP_REPLAYED",
+                        message_dari: "شناسه DPoP قبلاً در کلاستر مصرف شده است".into(),
+                    }),
+                ));
+            }
+        }
+    }
+
+    // Layer 4: Evaluate GoRules/ZEN hot-reloadable decision table & Marble real-time velocity guard
+    let sender_kyc_u8 = match sender_profile.kyc_tier {
+        DabKycTier::Tier1Basic => 1,
+        DabKycTier::Tier2Verified => 2,
+        DabKycTier::Tier3Corporate => 3,
+    };
+    let zen_outcome = state
+        .zen_rules
+        .evaluate(&RuleEvalContext {
+            channel: PaymentChannel::P2p,
+            kyc_tier: sender_kyc_u8,
+            is_premium: sender_profile.is_premium,
+            amount_afn: req.amount_afn,
+        })
+        .await;
+    if !zen_outcome.allowed {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(ApiErrorBody {
+                code: "RULES_TABLE_DENIED",
+                message_dari: zen_outcome.reason,
+            }),
+        ));
+    }
+    let now_unix = Utc::now().timestamp();
+    if let Some(valkey) = &state.valkey {
+        if let Ok((burst_60s, fanout_1h, _vol_24h)) = valkey
+            .record_distributed_velocity(
+                claims.tb_account_id,
+                req.recipient_tb_account_id,
+                req.amount_afn,
+                now_unix,
+            )
+            .await
+        {
+            if burst_60s > 5 || fanout_1h > 12 {
+                return Err((
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(ApiErrorBody {
+                        code: "MARBLE_DISTRIBUTED_VELOCITY_BLOCKED",
+                        message_dari: "محدودیت سرعت تراکنش در سطح کلاستر فعال شد".into(),
+                    }),
+                ));
+            }
+        }
+    }
+    let velocity_decision = state
+        .marble_velocity
+        .record_and_evaluate(
+            claims.tb_account_id,
+            req.recipient_tb_account_id,
+            req.amount_afn,
+            sender_kyc_u8,
+            now_unix,
+        )
+        .await;
+    if !velocity_decision.allowed {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiErrorBody {
+                code: "MARBLE_VELOCITY_BLOCKED",
+                message_dari: "سرعت یا الگوی انتقال‌های اخیر از سقف مجاز ایمنی فراتر رفته است"
+                    .into(),
+            }),
+        ));
+    }
 
     let payload_hash = PostgresStore::hash_request_payload(
         format!(
@@ -2179,4 +2406,856 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, user_id: U
             }
         }
     }
+}
+
+/// Layer 8 & 10 Middleware: Coraza/CrowdSec WAF inspection + OpenTelemetry W3C `traceparent` propagation.
+async fn waf_and_otel_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> impl IntoResponse {
+    let trace_ctx = W3cTraceContext::from_headers_or_new(req.headers());
+    let client_ip = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .unwrap_or("direct");
+    let user_agent = req
+        .headers()
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str())
+        .unwrap_or("/");
+
+    let started = std::time::Instant::now();
+    let span_path = path_and_query.to_string();
+    if let Some(valkey) = &state.valkey {
+        if let Ok(true) = valkey.check_or_strike_waf_ip(client_ip, false).await {
+            state
+                .metrics
+                .waf_blocked_requests_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut resp = (
+                StatusCode::FORBIDDEN,
+                Json(ApiErrorBody {
+                    code: "WAF_CLUSTER_QUARANTINE",
+                    message_dari: "نشانی IP موقتاً توسط سیستم دفاعی کلاستر مسدود شده است".into(),
+                }),
+            )
+                .into_response();
+            if let Ok(val) = HeaderValue::from_str(&trace_ctx.to_traceparent_header()) {
+                resp.headers_mut().insert("traceparent", val);
+            }
+            return resp;
+        }
+    }
+
+    if let Err(err) = state
+        .waf_guard
+        .inspect_request(client_ip, path_and_query, user_agent, Utc::now().timestamp())
+        .await
+    {
+        if let Some(valkey) = &state.valkey {
+            let _ = valkey.check_or_strike_waf_ip(client_ip, true).await;
+        }
+        state
+            .metrics
+            .waf_blocked_requests_total
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut resp = (
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "WAF_BLOCKED",
+                message_dari: err.to_string(),
+            }),
+        )
+            .into_response();
+        if let Ok(val) = HeaderValue::from_str(&trace_ctx.to_traceparent_header()) {
+            resp.headers_mut().insert("traceparent", val);
+        }
+        return resp;
+    }
+
+    let mut response = next.run(req).await;
+    if let Ok(val) = HeaderValue::from_str(&trace_ctx.to_traceparent_header()) {
+        response.headers_mut().insert("traceparent", val);
+    }
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let exporter = state.connectors.observability.clone();
+    let trace_clone = trace_ctx.clone();
+    tokio::spawn(async move {
+        let _ = exporter
+            .export_otlp_span(&trace_clone, &span_path, elapsed_ms)
+            .await;
+    });
+    response
+}
+
+#[derive(Debug, Deserialize)]
+struct Iso8583EchoRequest {
+    stan: String,
+    terminal_id: String,
+    amount_puls: Option<u64>,
+}
+
+async fn rails_iso8583_echo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<Iso8583EchoRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let _claims = require_auth(&state, &headers)?;
+    let now = Utc::now();
+    let best_rail = state
+        .rail_router
+        .select_best_rail(RailGroup::AfPayCard, now.timestamp())
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiErrorBody {
+                    code: "NO_HEALTHY_RAIL",
+                    message_dari: e.to_string(),
+                }),
+            )
+        })?;
+
+    let mut msg = Iso8583Message::new("0800").map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                code: "INVALID_MTI",
+                message_dari: e.to_string(),
+            }),
+        )
+    })?;
+    let stan_padded = format!("{:0>6}", req.stan.chars().take(6).collect::<String>());
+    let tid_padded = format!("{:0<8}", req.terminal_id.chars().take(8).collect::<String>());
+    let amt_padded = format!("{:012}", req.amount_puls.unwrap_or(0));
+    let _ = msg.set_field(3, "990000");
+    let _ = msg.set_field(4, amt_padded);
+    let _ = msg.set_field(7, now.format("%m%d%H%M%S").to_string());
+    let _ = msg.set_field(11, stan_padded);
+    let _ = msg.set_field(39, "00");
+    let _ = msg.set_field(41, tid_padded);
+    let _ = msg.set_field(49, ISO4217_AFN_NUMERIC);
+
+    let wire = msg.to_wire_bytes().map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                code: "ISO8583_ENCODE_FAILED",
+                message_dari: e.to_string(),
+            }),
+        )
+    })?;
+    let started = std::time::Instant::now();
+    let (live_tcp_dispatched, roundtrip) = if state.connectors.afpay_tcp.is_configured() {
+        match state.connectors.afpay_tcp.exchange_message(&msg).await {
+            Ok(resp_msg) => (true, resp_msg),
+            Err(err) => {
+                state
+                    .rail_router
+                    .record_outcome(
+                        &best_rail.rail_id,
+                        false,
+                        started.elapsed().as_millis() as f64,
+                        now.timestamp(),
+                    )
+                    .await;
+                state
+                    .metrics
+                    .rail_failovers_total
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Err((
+                    StatusCode::BAD_GATEWAY,
+                    Json(ApiErrorBody {
+                        code: "AFPAY_SWITCH_ERROR",
+                        message_dari: err.to_string(),
+                    }),
+                ));
+            }
+        }
+    } else {
+        let parsed = Iso8583Message::from_wire_bytes(&wire).map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ApiErrorBody {
+                    code: "ISO8583_DECODE_FAILED",
+                    message_dari: e.to_string(),
+                }),
+            )
+        })?;
+        (false, parsed)
+    };
+    state
+        .rail_router
+        .record_outcome(
+            &best_rail.rail_id,
+            true,
+            started.elapsed().as_millis().max(1) as f64,
+            now.timestamp(),
+        )
+        .await;
+
+    Ok(Json(serde_json::json!({
+        "selected_rail": best_rail.rail_id,
+        "live_tcp_dispatched": live_tcp_dispatched,
+        "wire_hex": hex::encode(&wire),
+        "wire_bytes": wire.len(),
+        "parsed": roundtrip,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct Pacs008Request {
+    creditor_name: String,
+    creditor_iban: String,
+    creditor_bic: String,
+    amount_afn: u64,
+    remittance_info: String,
+}
+
+async fn rails_build_pacs008(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<Pacs008Request>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let claims = require_auth(&state, &headers)?;
+    let user = state
+        .users_by_tb_id
+        .read()
+        .await
+        .get(&claims.tb_account_id)
+        .cloned()
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(ApiErrorBody {
+                    code: "USER_NOT_FOUND",
+                    message_dari: "حساب کاربری یافت نشد".into(),
+                }),
+            )
+        })?;
+
+    let kyc_tier_u8 = match user.kyc_tier {
+        DabKycTier::Tier1Basic => 1,
+        DabKycTier::Tier2Verified => 2,
+        DabKycTier::Tier3Corporate => 3,
+    };
+    let rule_eval = state
+        .zen_rules
+        .evaluate(&RuleEvalContext {
+            channel: PaymentChannel::Rtgs,
+            kyc_tier: kyc_tier_u8,
+            is_premium: user.is_premium,
+            amount_afn: req.amount_afn,
+        })
+        .await;
+    let now = Utc::now();
+    let best_rail = state
+        .rail_router
+        .select_best_rail(RailGroup::DabInterbank, now.timestamp())
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ApiErrorBody {
+                    code: "NO_HEALTHY_INTERBANK_RAIL",
+                    message_dari: e.to_string(),
+                }),
+            )
+        })?;
+
+    let uetr = Uuid::now_v7().to_string();
+    let msg_id = format!("PBANK-RTGS-{}", Uuid::now_v7().simple());
+    let saga = state
+        .sagas
+        .start_or_resume(
+            SagaKind::InterbankRtgs,
+            msg_id.clone(),
+            claims.tb_account_id,
+            req.amount_afn,
+            best_rail.rail_id.clone(),
+            45,
+        )
+        .await;
+
+    let xml = build_iso20022_pacs008_xml(&Pacs008TransferInstruction {
+        msg_id: msg_id.clone(),
+        end_to_end_id: format!("E2E-{}", saga.saga_id.simple()),
+        uetr_uuid: uetr,
+        debtor_name: user.full_name_dari,
+        debtor_iban: user.afghan_iban,
+        creditor_name: req.creditor_name,
+        creditor_iban: req.creditor_iban,
+        creditor_bic: req.creditor_bic,
+        amount_afn: req.amount_afn,
+        remittance_info: req.remittance_info,
+        created_at: now,
+    })
+    .map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody {
+                code: "ISO20022_INVALID",
+                message_dari: e.to_string(),
+            }),
+        )
+    })?;
+
+    if let Some(pg) = &state.pg {
+        let steps_json = serde_json::to_value(&saga.steps).unwrap_or_default();
+        let _ = pg
+            .upsert_durable_saga(
+                saga.saga_id,
+                "interbank_rtgs",
+                &saga.idempotency_key,
+                saga.owner_tb_account_id,
+                saga.amount_afn as i64,
+                &saga.rail_name,
+                "started",
+                saga.ledger_transfer_id,
+                saga.compensation_transfer_id,
+                saga.lease_expires_at,
+                &steps_json,
+            )
+            .await;
+    }
+
+    let rtgs_ack = if state.connectors.dab_rtgs.is_configured() {
+        Some(
+            state
+                .connectors
+                .dab_rtgs
+                .submit_pacs008_xml(&xml, &msg_id)
+                .await
+                .map_err(|e| {
+                    (
+                        StatusCode::BAD_GATEWAY,
+                        Json(ApiErrorBody {
+                            code: "DAB_RTGS_GATEWAY_ERROR",
+                            message_dari: e.to_string(),
+                        }),
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
+
+    let ch_exporter = state.connectors.observability.clone();
+    let olap_row = ClickHouseLedgerEventRow {
+        event_id: saga.saga_id.to_string(),
+        occurred_at: now.format("%Y-%m-%d %H:%M:%S%.3f").to_string(),
+        trace_id: W3cTraceContext::from_headers_or_new(&headers).trace_id,
+        channel: "rtgs".into(),
+        rail_id: best_rail.rail_id.clone(),
+        sender_tb_id: claims.tb_account_id,
+        recipient_tb_id: 0,
+        amount_puls: req.amount_afn.saturating_mul(PULS_PER_AFN),
+        fee_puls: rule_eval.fee_afn.saturating_mul(PULS_PER_AFN),
+        currency: "AFN".into(),
+        kyc_tier: kyc_tier_u8,
+        aml_risk_score: 0,
+        saga_state: "started".into(),
+    };
+    tokio::spawn(async move {
+        let _ = ch_exporter.insert_clickhouse_ledger_event(&olap_row).await;
+    });
+
+    Ok(Json(serde_json::json!({
+        "saga_id": saga.saga_id,
+        "selected_rail": best_rail.rail_id,
+        "rtgs_live_ack": rtgs_ack,
+        "rules_evaluation": rule_eval,
+        "pacs008_xml": xml,
+    })))
+}
+
+async fn list_user_notifications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let claims = require_auth(&state, &headers)?;
+    let list = state.notifications.list_for_user(claims.user_id).await;
+    Ok(Json(serde_json::json!({ "notifications": list })))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTicketRequest {
+    category: TicketCategory,
+    subject: String,
+    message: String,
+    linked_transfer_id: Option<Uuid>,
+}
+
+async fn create_support_ticket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<CreateTicketRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let claims = require_auth(&state, &headers)?;
+    let ticket = state
+        .support_desk
+        .open_ticket(
+            claims.user_id,
+            claims.tb_account_id,
+            req.category,
+            req.subject,
+            req.message,
+            req.linked_transfer_id,
+        )
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "INVALID_SUPPORT_TICKET",
+                    message_dari: msg.to_string(),
+                }),
+            )
+        })?;
+    if let Some(pg) = &state.pg {
+        let msgs_json = serde_json::to_value(&ticket.messages).unwrap_or_default();
+        let _ = pg
+            .upsert_support_ticket(
+                ticket.ticket_id,
+                ticket.user_id,
+                ticket.tb_account_id,
+                &format!("{:?}", ticket.category),
+                &ticket.subject,
+                ticket.linked_transfer_id,
+                "open",
+                &msgs_json,
+            )
+            .await;
+    }
+    Ok((StatusCode::CREATED, Json(ticket)))
+}
+
+async fn list_support_tickets(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let claims = require_auth(&state, &headers)?;
+    let tickets = state.support_desk.list_for_user(claims.user_id).await;
+    Ok(Json(serde_json::json!({ "tickets": tickets })))
+}
+
+fn require_admin(
+    state: &AppState,
+    headers: &HeaderMap,
+    predicate: fn(PBankRole) -> bool,
+) -> Result<crate::platform::fapi_iam::AdminPrincipal, (StatusCode, Json<ApiErrorBody>)> {
+    state
+        .admin_auth
+        .authorize_headers(headers, predicate)
+        .map_err(|(status, msg)| {
+            (
+                status,
+                Json(ApiErrorBody {
+                    code: "ADMIN_FORBIDDEN",
+                    message_dari: msg.to_string(),
+                }),
+            )
+        })
+}
+
+async fn record_admin_audit(
+    state: &AppState,
+    admin: &crate::platform::fapi_iam::AdminPrincipal,
+    action: &str,
+    target: &str,
+    reason: &str,
+) {
+    state
+        .metrics
+        .admin_actions_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let payload_entry = serde_json::json!({
+        "audit_id": Uuid::now_v7(),
+        "admin_id": admin.admin_id,
+        "admin_email": admin.email,
+        "admin_role": admin.role,
+        "action": action,
+        "target": target,
+        "reason": reason,
+        "recorded_at": Utc::now(),
+    });
+    if let Some(pg) = &state.pg {
+        let raw_bytes = serde_json::to_vec(&payload_entry).unwrap_or_default();
+        let _ = pg
+            .append_admin_backoffice_audit(
+                admin.admin_id,
+                &admin.email,
+                &format!("{:?}", admin.role),
+                action,
+                target,
+                reason,
+                &raw_bytes,
+                None,
+            )
+            .await;
+    }
+    let mut trail = state.admin_audit_trail.write().await;
+    trail.push(payload_entry);
+}
+
+async fn admin_list_kyc_cases(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let _admin = require_admin(&state, &headers, PBankRole::can_review_kyc)?;
+    let cases = state.kyc_cases.list_cases(None).await;
+    Ok(Json(serde_json::json!({ "cases": cases })))
+}
+
+#[derive(Debug, Deserialize)]
+struct AdminKycDecisionRequest {
+    status: KycCaseStatus,
+    note: String,
+}
+
+async fn admin_decide_kyc_case(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(case_id): Path<Uuid>,
+    Json(req): Json<AdminKycDecisionRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let admin = require_admin(&state, &headers, PBankRole::can_review_kyc)?;
+    let updated = state
+        .kyc_cases
+        .decide_case(case_id, admin.admin_id, req.status, req.note.clone())
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::CONFLICT,
+                Json(ApiErrorBody {
+                    code: "KYC_CASE_DECISION_REJECTED",
+                    message_dari: msg.to_string(),
+                }),
+            )
+        })?;
+    record_admin_audit(
+        &state,
+        &admin,
+        "kyc_case_decision",
+        &case_id.to_string(),
+        &req.note,
+    )
+    .await;
+    let _ = state
+        .notifications
+        .dispatch_with_failover(
+            format!("kyc-case:{case_id}:{:?}", updated.status),
+            updated.user_id,
+            NotificationTemplate::KycCaseUpdated,
+            NotificationPriority::TransactionalReceipt,
+            None,
+            Some(&format!("{:?}", updated.status)),
+            true,
+            true,
+            true,
+        )
+        .await;
+    Ok(Json(updated))
+}
+
+#[derive(Debug, Deserialize)]
+struct WatchmanScreenRequest {
+    full_name: String,
+    document_id: Option<String>,
+}
+
+async fn admin_watchman_screen(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WatchmanScreenRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let admin = require_admin(&state, &headers, PBankRole::can_review_kyc)?;
+    let result = state
+        .watchman
+        .screen_individual(&req.full_name, req.document_id.as_deref())
+        .await;
+    record_admin_audit(
+        &state,
+        &admin,
+        "watchman_aml_screen",
+        &result.normalized_query,
+        "Manual Watchman sanctions & PEP check",
+    )
+    .await;
+    Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+struct AdminFreezeRequest {
+    freeze: bool,
+    reason: String,
+}
+
+async fn admin_freeze_account(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(tb_account_id): Path<u128>,
+    Json(req): Json<AdminFreezeRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let admin = require_admin(&state, &headers, PBankRole::can_freeze_account)?;
+    let opa = evaluate_opa_policy(&OpaPolicyInput {
+        role: admin.role,
+        resource: "admin.account".into(),
+        action: "freeze".into(),
+        amount_afn: 0,
+        mfa_verified: admin.mfa_verified,
+        device_attested: true,
+        kyc_tier: 3,
+    });
+    if !opa.allow {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "OPA_POLICY_DENIED",
+                message_dari: opa.reason.to_string(),
+            }),
+        ));
+    }
+
+    let user_id = {
+        let mut users = state.users_by_tb_id.write().await;
+        let Some(user) = users.get_mut(&tb_account_id) else {
+            return Err((
+                StatusCode::NOT_FOUND,
+                Json(ApiErrorBody {
+                    code: "ACCOUNT_NOT_FOUND",
+                    message_dari: "حساب مشتری یافت نشد".into(),
+                }),
+            ));
+        };
+        user.is_frozen = req.freeze;
+        user.user_id
+    };
+
+    record_admin_audit(
+        &state,
+        &admin,
+        if req.freeze {
+            "freeze_account"
+        } else {
+            "unfreeze_account"
+        },
+        &tb_account_id.to_string(),
+        &req.reason,
+    )
+    .await;
+
+    let _ = state
+        .notifications
+        .dispatch_with_failover(
+            format!("acct-freeze:{tb_account_id}:{}:{}", req.freeze, Utc::now().timestamp()),
+            user_id,
+            NotificationTemplate::SecurityFreezeAlert,
+            NotificationPriority::CriticalSecurity,
+            None,
+            Some(if req.freeze { "مسدود موقت" } else { "فعال مجدد" }),
+            true,
+            true,
+            true,
+        )
+        .await;
+    state
+        .metrics
+        .notifications_dispatched_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    Ok(Json(serde_json::json!({
+        "tb_account_id": tb_account_id,
+        "is_frozen": req.freeze,
+        "opa_policy_id": opa.policy_id,
+    })))
+}
+
+async fn admin_get_decision_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let _admin = require_admin(&state, &headers, PBankRole::can_view_operations)?;
+    Ok(Json(state.zen_rules.snapshot().await))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateDecisionTableRequest {
+    rules: Vec<DecisionTableRule>,
+    reason: String,
+}
+
+async fn admin_update_decision_table(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateDecisionTableRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let admin = require_admin(&state, &headers, PBankRole::can_edit_decision_tables)?;
+    let opa = evaluate_opa_policy(&OpaPolicyInput {
+        role: admin.role,
+        resource: "admin.rules".into(),
+        action: "write".into(),
+        amount_afn: 0,
+        mfa_verified: admin.mfa_verified,
+        device_attested: true,
+        kyc_tier: 3,
+    });
+    if !opa.allow {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(ApiErrorBody {
+                code: "OPA_POLICY_DENIED",
+                message_dari: opa.reason.to_string(),
+            }),
+        ));
+    }
+
+    let updated = state
+        .zen_rules
+        .hot_reload_rules(req.rules, admin.email.clone())
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(ApiErrorBody {
+                    code: "INVALID_DECISION_TABLE",
+                    message_dari: msg.to_string(),
+                }),
+            )
+        })?;
+
+    if let Some(pg) = &state.pg {
+        let rules_json = serde_json::to_value(&updated.rules).unwrap_or_default();
+        let _ = pg
+            .save_decision_table_version(updated.version as i64, &updated.updated_by, &rules_json)
+            .await;
+    }
+
+    record_admin_audit(
+        &state,
+        &admin,
+        "hot_reload_decision_table",
+        &format!("v{}", updated.version),
+        &req.reason,
+    )
+    .await;
+    Ok(Json(updated))
+}
+
+async fn admin_list_sagas(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let _admin = require_admin(&state, &headers, PBankRole::can_view_operations)?;
+    let sagas = state.sagas.list_recent(100).await;
+    Ok(Json(serde_json::json!({ "sagas": sagas })))
+}
+
+async fn admin_rails_health(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let _admin = require_admin(&state, &headers, PBankRole::can_view_operations)?;
+    let rails = state.rail_router.snapshot_health().await;
+    let kms_version = state.openbao_kms.active_version().await;
+    Ok(Json(serde_json::json!({
+        "kms_active_key_version": kms_version,
+        "openbao_http_live": state.connectors.openbao_http.is_configured(),
+        "afpay_tcp_live": state.connectors.afpay_tcp.is_configured(),
+        "dab_rtgs_live": state.connectors.dab_rtgs.is_configured(),
+        "rails": rails,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+struct AdminTicketReplyRequest {
+    body: String,
+    status: TicketStatus,
+}
+
+async fn admin_reply_support_ticket(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(ticket_id): Path<Uuid>,
+    Json(req): Json<AdminTicketReplyRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<ApiErrorBody>)> {
+    let admin = require_admin(&state, &headers, PBankRole::can_manage_support_tickets)?;
+    let updated = state
+        .support_desk
+        .reply_as_staff(ticket_id, &admin.email, req.body.clone(), req.status)
+        .await
+        .map_err(|msg| {
+            (
+                StatusCode::NOT_FOUND,
+                Json(ApiErrorBody {
+                    code: "TICKET_NOT_FOUND",
+                    message_dari: msg.to_string(),
+                }),
+            )
+        })?;
+    if let Some(pg) = &state.pg {
+        let msgs_json = serde_json::to_value(&updated.messages).unwrap_or_default();
+        let _ = pg
+            .upsert_support_ticket(
+                updated.ticket_id,
+                updated.user_id,
+                updated.tb_account_id,
+                &format!("{:?}", updated.category),
+                &updated.subject,
+                updated.linked_transfer_id,
+                &format!("{:?}", updated.status),
+                &msgs_json,
+            )
+            .await;
+    }
+    record_admin_audit(
+        &state,
+        &admin,
+        "support_ticket_reply",
+        &ticket_id.to_string(),
+        &format!("status={:?}", req.status),
+    )
+    .await;
+    if let Some(notif) = state
+        .notifications
+        .dispatch_with_failover(
+            format!("ticket-reply:{ticket_id}:{}", updated.messages.len()),
+            updated.user_id,
+            NotificationTemplate::SupportReplyReceived,
+            NotificationPriority::TransactionalReceipt,
+            None,
+            Some(&updated.subject),
+            true,
+            true,
+            true,
+        )
+        .await
+    {
+        if let Some(pg) = &state.pg {
+            let att = serde_json::to_value(&notif.attempted_channels).unwrap_or_default();
+            let _ = pg
+                .record_notification_delivery(
+                    notif.notification_id,
+                    &notif.dedupe_key,
+                    notif.user_id,
+                    "support_reply_received",
+                    "transactional_receipt",
+                    &format!("{:?}", notif.delivered_channel),
+                    &att,
+                    &notif.title_dari,
+                    &notif.body_dari,
+                )
+                .await;
+        }
+    }
+    Ok(Json(updated))
 }
